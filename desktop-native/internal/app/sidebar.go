@@ -86,10 +86,13 @@ func (a *App) sbFooterPad(c *ui.Context, p *theme.Palette, border ui.Color, pad 
 		a.ux49Dialog(c, p)     // ux49_custom_snooze.go: Snooze until
 		a.ux54Dialog(c, p)     // ux54_pr_checkout.go: Check out pull request
 		a.ux42Filter(c, p)     // ux42_scope_picker.go: filter by project
-		if a.sidebarMode == "project" {
-			a.sbmoProjUpdateBadge(c, p) // ProjectSidebar's rounded-full Update Badge
-		} else if sbUpdateBadgeButton != nil {
-			sbUpdateBadgeButton(a, c, p) // the Update Badge, right after More
+		if show, _ := a.cvUpdateBadge(); show && (a.sidebarMode == "project" || sbUpdateBadgeButton != nil) {
+			ui.Box(c).Width(4.875).Shrink(0)
+			if a.sidebarMode == "project" {
+				a.sbmoProjUpdateBadge(c, p) // ProjectSidebar's rounded-full Update Badge
+			} else {
+				sbUpdateBadgeButton(a, c, p) // the Update Badge, right after More
+			}
 		}
 		ui.Spacer(c)
 		a.quotaMarks(c, p, a.quotaHere(), row.LayoutBounds().W, f.taken()) // quota_glance.go

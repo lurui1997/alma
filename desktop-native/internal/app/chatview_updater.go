@@ -199,7 +199,7 @@ func (a *App) cvUpdateBadgeButton(c *ui.Context, p *theme.Palette) {
 		return
 	}
 	b := ui.ButtonBase(c.Key("cv-update-badge")).Shrink(0).Padding(3.25, 6.5).Radius(radiusMd).Gap(4.875).AlignItems(ui.Center).
-		Label(label).Tooltip(i18n.T("updater.updateAvailable", "Update available"))
+		Label(label)
 	bg := p.Primary.Alpha(0.15)
 	if b.Hovered() {
 		bg = p.Primary.Alpha(0.25)
@@ -209,9 +209,12 @@ func (a *App) cvUpdateBadgeButton(c *ui.Context, p *theme.Palette) {
 		a.cvBadgeClicked()
 	}
 	compact := a.sbFootPill(c, label) // a footer too narrow: the icon alone (sx_sidebar.go)
+	tip := i18n.T("updater.updateAvailable", "Update available")
 	if compact {
-		b.Padding(3.25, 5.6875).Tooltip(label)
+		b.Padding(3.25, 5.6875)
+		tip = label
 	}
+	b.Tooltip(tip)
 	b.Children(func() {
 		ui.Icon(c, cvaiCircleArrowUp).Size(12, 12).TextColor(p.Primary) // ArrowUpCircle size={12}
 		if !compact {
