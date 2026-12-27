@@ -86,3 +86,54 @@ func TestSessionLinkPaste(t *testing.T) {
 		}
 	}
 }
+
+// Clicking a Markdown alma://thread/<id> or alma://thread/<id>/message/<slot>
+// link inside a chat message (reply, thinking, or Herdr message) opens the
+// target thread and scrolls to the target message; other alma:// schemes stay
+// ignored in Markdown links.
+func TestMarkdownSessionLinkClick(t *testing.T) {
+	a := New()
+	a.threads = []api.Thread{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}
+	a.current = "t1"
+	p := paletteLight
+
+	var ms msgUIState
+	a.mxMdOptions(p, &ms)
+
+	if !ms.prose.OnLinkClick("alma://thread/t2/message/t2--slot42", 0) {
+		t.Fatal("prose OnLinkClick returned false")
+	}
+	if a.current != "t2" {
+		t.Fatalf("prose click: current = %q, want t2", a.current)
+	}
+	if j := a.srcS().jump; j == nil || j.thread != "t2" || j.msg != "t2--slot42" {
+		t.Fatalf("prose click: jump = %+v, want t2 / t2--slot42", j)
+	}
+
+	// Thinking block links use the same handler and navigate to thread-only links too.
+	if !ms.think.OnLinkClick("alma://thread/t1", 0) {
+		t.Fatal("think OnLinkClick returned false")
+	}
+	if a.current != "t1" {
+		t.Fatalf("think click: current = %q, want t1", a.current)
+	}
+
+	// Non-thread alma:// schemes (e.g. alma://open) must not be routed from chat Markdown.
+	a.mxMdOptions(p, &ms)
+	ms.prose.OnLinkClick("alma://chat/new", 0)
+	if a.current != "t1" {
+		t.Fatalf("non-thread alma:// link changed current to %q", a.current)
+	}
+
+	// Herdr Markdown replies also route alma://thread/.../message/... links.
+	hm := a.hdcMarkdown(p)
+	if !hm.reply.OnLinkClick("alma://thread/t2/message/t2--slot99", 0) {
+		t.Fatal("herdr reply OnLinkClick returned false")
+	}
+	if a.current != "t2" {
+		t.Fatalf("herdr click: current = %q, want t2", a.current)
+	}
+	if j := a.srcS().jump; j == nil || j.thread != "t2" || j.msg != "t2--slot99" {
+		t.Fatalf("herdr click: jump = %+v, want t2 / t2--slot99", j)
+	}
+}

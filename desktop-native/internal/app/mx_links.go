@@ -54,6 +54,8 @@ func (a *App) mxMdOptions(p *theme.Palette, s *msgUIState) {
 			a.mxOpenHTTP(strings.TrimSpace(u), mods)
 		case strings.HasPrefix(low, "mailto:"):
 			openExternal(strings.TrimSpace(u))
+		case a.sessionLinkOpen(u):
+			// alma://thread/<id> and alma://thread/<id>/message/<slot>
 		default:
 			if dir := a.mxLocalDirLink(u); dir != "" {
 				mxOpenDirOrReveal(dir)
