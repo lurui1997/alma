@@ -70,6 +70,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,8 @@ import androidx.compose.ui.layout.layoutId
 import me.yetone.alma.chat.ComposerBarLayout
 import me.yetone.alma.chat.ComposerMarks
 import me.yetone.alma.chat.ComposerMoreButton
+import me.yetone.alma.chat.FieldSelection
+import me.yetone.alma.chat.PromptInfo
 import me.yetone.alma.chat.aboveTools
 import me.yetone.alma.design.Ambient
 import me.yetone.alma.design.ambientLoop
@@ -138,7 +141,7 @@ internal class PendingTab(
     val title: String,
     /** Short name of the chat agent when known ("Claude", "Codex", …). */
     val agentName: String?,
-    /** The branch the worktree starts from; empty for the default. */
+    /** The branch the worktree starts from; empty for the one the computer picks. */
     val base: String,
     /** True for chat-capable agents: wait for the first message before creating. */
     val lazy: Boolean,
@@ -152,14 +155,17 @@ internal class PendingTab(
     /** The stack the page was pushed on. */
     val launchedFrom: NavPath?,
     private val create: suspend (worktree: Boolean, prompt: String?, onStep: (WorktreeStep) -> Unit) -> CreatedTab?,
-    private val onFollowUpDraft: (paneID: String, draft: String) -> Unit = { _, _ -> },
+    private val onFollowUpDraft: (paneID: String, draft: String, blank: FieldSelection?) -> Unit = { _, _, _ -> },
     val uploadData: (suspend (data: ByteArray, mimeType: String, name: String?) -> String)? = null,
     val uploadFile: (suspend (file: java.io.File, mimeType: String, name: String) -> String)? = null,
     val loadCommands: (suspend () -> List<AgentCommand>)? = null,
     val loadMentions: (suspend () -> List<AgentCommand>)? = null,
+    val loadPrompts: (suspend () -> List<PromptInfo>?)? = null,
 ) {
     var ownCommands by mutableStateOf<List<AgentCommand>?>(null)
     var mentions by mutableStateOf<List<AgentCommand>?>(null)
+    /** The computer's saved prompts, read once "/" is typed. */
+    var prompts by mutableStateOf<List<PromptInfo>?>(null)
     val route: String get() = AgentRoute.NEW_PREFIX + id
     var worktree by mutableStateOf(true)
         private set
@@ -182,6 +188,22 @@ internal class PendingTab(
     val flight = SendFlight()
     /** Live draft in the composer (first message before submit, or follow-up while preparing). */
     var draft by mutableStateOf("")
+    /** The blank of a prompt just picked, for the field to select. */
+    var blankSelection by mutableStateOf<FieldSelection?>(null)
+        private set
+    /** What is selected in the page's field; null while no keyboard is up. */
+    var selected: TextRange? = null
+
+    fun pickPrompt(prompt: PromptInfo) {
+        draft = prompt.content
+        blankSelection = FieldSelection.ofBlank(prompt.content, prompt.content)
+    }
+
+    /** The picked blank as it is in [followUp], if it is still selected: the
+     *  outer whitespace is gone there, and attachment paths may come first. */
+    private fun blankIn(followUp: String): FieldSelection? =
+        blankSelection?.takeIf { shown > 0 && it.range == selected }?.let { FieldSelection.ofBlank(it.text, followUp) }
+
     /** Attachments staged in the lazy composer. */
     val attachments = mutableStateListOf<ComposerAttachment>()
     /** Last attachment upload error shown above the composer. */
@@ -286,7 +308,7 @@ internal class PendingTab(
                 if (out != null) {
                     if (out.promptError == null) {
                         val followUp = PendingTabs.composeMessage(attachments.mapNotNull { it.path }, draft)
-                        if (followUp.isNotEmpty()) onFollowUpDraft(out.paneID, followUp)
+                        if (followUp.isNotEmpty()) onFollowUpDraft(out.paneID, followUp, blankIn(followUp))
                     }
                     awayError = out.promptError
                     // A tab made faster than the words come down waits for them:
@@ -325,11 +347,12 @@ internal object PendingTabs {
         worktree: Boolean = true,
         agent: AgentKind? = null,
         launch: AgentLaunchChoice? = null,
-        onFollowUpDraft: (paneID: String, draft: String) -> Unit = { _, _ -> },
+        onFollowUpDraft: (paneID: String, draft: String, blank: FieldSelection?) -> Unit = { _, _, _ -> },
         uploadData: (suspend (data: ByteArray, mimeType: String, name: String?) -> String)? = null,
         uploadFile: (suspend (file: java.io.File, mimeType: String, name: String) -> String)? = null,
         loadCommands: (suspend () -> List<AgentCommand>)? = null,
         loadMentions: (suspend () -> List<AgentCommand>)? = null,
+        loadPrompts: (suspend () -> List<PromptInfo>?)? = null,
         create: suspend (worktree: Boolean, prompt: String?, onStep: (WorktreeStep) -> Unit) -> CreatedTab?,
     ): PendingTab {
         val t = PendingTab(
@@ -348,6 +371,7 @@ internal object PendingTabs {
             uploadFile = uploadFile,
             loadCommands = loadCommands,
             loadMentions = loadMentions,
+            loadPrompts = loadPrompts,
         )
         all[t.id] = t
         return t
@@ -589,12 +613,7 @@ private fun NewChatHint(t: PendingTab, onTap: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 T("New worktree chat", IosFont.headline, Theme.Text.primary, align = TextAlign.Center)
                 Spacer(Modifier.height(6.dp))
-                val detail = if (t.base.isEmpty()) {
-                    "A fresh worktree from the default branch will be created when you send your first message."
-                } else {
-                    "A fresh worktree from ${t.base} will be created when you send your first message."
-                }
-                T(detail, IosFont.subheadline, Theme.Text.secondary, Modifier.widthIn(max = 320.dp), align = TextAlign.Center)
+                T(readyDetail(t), IosFont.subheadline, Theme.Text.secondary, Modifier.widthIn(max = 320.dp), align = TextAlign.Center)
             } else {
                 // A plain new chat: the agent's mark and name, nothing to explain.
                 AgentGlyph(t.agent?.raw, Theme.Text.secondary.copy(alpha = 0.7f), 26.dp)
@@ -992,6 +1011,10 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
         }
     }
     val slash = if (slashClosed) null else AgentCommand.slashQuery(t.draft)
+    // Asked again at the next "/" when the computer didn't answer.
+    LaunchedEffect(t.id, slash != null) {
+        if (slash != null && t.prompts == null && t.loadPrompts != null) t.prompts = t.loadPrompts.invoke()
+    }
     val mention = if (slashClosed || slash != null || mentionSigil == null) null else AgentCommand.mentionQuery(t.draft, mentionSigil)
     val matchedSlash = if (slash != null) {
         val own = t.ownCommands.orEmpty()
@@ -1001,15 +1024,27 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
     } else {
         emptyList()
     }
+    val matchedPrompts = if (slash != null) PromptInfo.matching(slash, t.prompts.orEmpty()) else emptyList()
     val matchedMentions = if (mention != null && mentionSigil != null) {
         AgentCommand.matchingMentions(mention.first, t.mentions.orEmpty(), mentionSigil)
     } else {
         emptyList()
     }
-    val listShown = matchedSlash.isNotEmpty() || matchedMentions.isNotEmpty()
+    val listShown = matchedSlash.isNotEmpty() || matchedPrompts.isNotEmpty() || matchedMentions.isNotEmpty()
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        AnimatedVisibility(matchedSlash.isNotEmpty(), enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
-            SlashCommandList(matchedSlash) { cmd ->
+        AnimatedVisibility(matchedSlash.isNotEmpty() || matchedPrompts.isNotEmpty(), enter = fadeIn(Motion.snappy()), exit = fadeOut(Motion.snappy())) {
+            SlashCommandList(
+                matchedSlash,
+                prompts = matchedPrompts,
+                // It fills the field, its first {{blank}} selected; Send sends it.
+                pickPrompt = { prompt ->
+                    Haptics.selection()
+                    t.pickPrompt(prompt)
+                    // One that is itself a "/name" would hold the list open.
+                    slashClosed = true
+                    onRequestFocus()
+                },
+            ) { cmd ->
                 Haptics.selection()
                 t.draft = "/${cmd.name} "
             }
@@ -1063,6 +1098,8 @@ private fun LazyComposerBar(t: PendingTab, scope: CoroutineScope, focusRequest: 
                         .onGloballyPositioned { wordsOrigin.rect = it.windowRect() }
                         .onFocusChanged { t.focused = it.hasFocus },
                     focusRequest = focusRequest,
+                    select = t.blankSelection,
+                    onSelected = { t.selected = it },
                     pieces = { ComposerMarks.agentPieces(it, AgentCommand.builtIn(t.agent?.raw) + t.ownCommands.orEmpty(), mentionSigil, t.mentions.orEmpty()) },
                     onReturn = submit,
                     onEscape = {
@@ -1236,8 +1273,12 @@ private fun BreathingDot() {
     Box(Modifier.size(4.5.dp).drawBehind { drawCircle(ink.copy(alpha = if (reduce) 0.6f else 0.35f + 0.35f * ambientSwing(at.longValue, 700))) })
 }
 
-private fun fromText(t: PendingTab): String =
-    if (t.base.isEmpty()) "From the default branch" else "From ${t.base}"
+internal fun fromText(t: PendingTab): String =
+    if (t.base.isEmpty()) "From the base branch" else "From ${t.base}"
+
+internal fun readyDetail(t: PendingTab): String =
+    if (t.base.isEmpty()) "A fresh worktree from the base branch will be created when you send your first message."
+    else "A fresh worktree from ${t.base} will be created when you send your first message."
 
 private fun cardTitle(t: PendingTab, now: PendingTab.Try): String {
     when (now.steps.lastOrNull()?.step?.step) {

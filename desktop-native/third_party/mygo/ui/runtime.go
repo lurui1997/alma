@@ -423,6 +423,10 @@ type engine struct {
 	ime struct {
 		state platform.TextInputState
 		base  int
+		// preedit is what an input method composes in the element in, which
+		// takes text without a client.
+		preedit string
+		in      uint64
 	}
 	// drag is the value being dragged within the window.
 	drag        *valueDrag

@@ -781,6 +781,9 @@ type TurnOutcome struct {
 	LastStreamAtMs           *float64        `json:"lastStreamAtMs,omitempty"`
 	AlmaNotificationOverview *string         `json:"almaNotificationOverview,omitempty"`
 	TotalUsage               json.RawMessage `json:"totalUsage,omitempty"`
+	// ACPContextTokens is the agent's latest usage_update.used for this turn
+	// (avoids double-counting cumulative outputTokens in context size checks).
+	ACPContextTokens         int             `json:"acpContextTokens,omitempty"`
 	AllSteps                 json.RawMessage `json:"allSteps,omitempty"`
 	CacheWriteInputTokens    *float64        `json:"cacheWriteInputTokens,omitempty"`
 	// LoadedTools (StickyTools): the tools the turn ended with active, its
@@ -1175,6 +1178,9 @@ type TurnEnteredFacts struct {
 	Model                                     string
 	Source, CronRunID, CronAttemptID          any
 	HasSource, HasCronRunID, HasCronAttemptID bool
+	// StandIn is data.standInModel: Model answers this turn because the
+	// chat's own could not; the chat is not moved to it.
+	StandIn bool
 }
 
 // TurnAfterTurn is the finish's afterTurn: the steps due and the message

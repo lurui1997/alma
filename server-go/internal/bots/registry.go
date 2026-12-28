@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 
 	"github.com/yetone/alma/server-go/internal/lazyre"
 	"github.com/yetone/alma/server-go/internal/personal"
+	"github.com/yetone/alma/server-go/internal/toolmodel"
 )
 
 // DefaultBotID is the built-in primary personal agent (backward-compatible 1:1
@@ -45,6 +48,10 @@ type BotAuthorMeta struct {
 	Name   string  `json:"name"`
 	Avatar *string `json:"avatar,omitempty"`
 	Color  string  `json:"color,omitempty"`
+
+	// Model is the "provider:model" a room post was written with. The host
+	// stamps it with its names (botRan), and it is on no other author.
+	Model string `json:"-"`
 }
 
 // BotGroupMembership binds a bot to an Alma Team channel or external group chat.
@@ -377,12 +384,49 @@ var defaultTemplates = []BotTemplate{
 type Registry struct {
 	getDB     func() *sql.DB
 	configDir string
+	// Trash moves a deleted bot's folder to the user's trash; nil, or an
+	// error from it (Windows has none), keeps it in bots/.deleted.
+	Trash func(path string) error
 	stateFile string
+	// uiLang reports Settings → General → Language ("" when unread or "auto"):
+	// templates are instantiated in it so a bot created from a template is not
+	// English on a Chinese (or Japanese/Russian) UI. nil reads the setting
+	// straight from the DB.
+	uiLang func(ctx context.Context) string
 
-	mu       sync.Mutex
-	state    runtimeState
-	onChange func()
-	ensured  bool
+	mu        sync.Mutex
+	state     runtimeState
+	onChanges []func()
+	ensured   bool
+}
+
+// SetUILanguage installs the reader CreateBotFromTemplate uses to localize a
+// template's name, description and starter SOUL. Without it the language is
+// read straight from app_settings; English (or "auto") keeps the templates as
+// authored.
+func (r *Registry) SetUILanguage(fn func(ctx context.Context) string) {
+	r.mu.Lock()
+	r.uiLang = fn
+	r.mu.Unlock()
+}
+
+func (r *Registry) language(ctx context.Context) string {
+	r.mu.Lock()
+	fn := r.uiLang
+	r.mu.Unlock()
+	if fn != nil {
+		return fn(ctx)
+	}
+	db := r.getDB()
+	if db == nil {
+		return ""
+	}
+	v, err := toolmodel.Setting(db, "general", "language")
+	if err != nil {
+		return ""
+	}
+	s, _ := v.(string)
+	return s
 }
 
 // DefaultConfigDir returns ~/.config/alma (or ALMA_USER_DATA_DIR if set).
@@ -409,18 +453,21 @@ func NewRegistry(getDB func() *sql.DB, configDir string) *Registry {
 	return r
 }
 
-// SetOnChange registers a callback invoked after any bot/group/proposal write.
-func (r *Registry) SetOnChange(fn func()) {
+// AddOnChange registers a callback invoked after any bot/group/proposal write.
+func (r *Registry) AddOnChange(fn func()) {
+	if fn == nil {
+		return
+	}
 	r.mu.Lock()
-	r.onChange = fn
+	r.onChanges = append(r.onChanges, fn)
 	r.mu.Unlock()
 }
 
 func (r *Registry) emitChange() {
 	r.mu.Lock()
-	fn := r.onChange
+	fns := slices.Clone(r.onChanges)
 	r.mu.Unlock()
-	if fn != nil {
+	for _, fn := range fns {
 		fn()
 	}
 }
@@ -438,6 +485,7 @@ func (r *Registry) db(ctx context.Context) (*sql.DB, error) {
 		if err := EnsureTables(ctx, db); err != nil {
 			return nil, err
 		}
+		namesFromChats(ctx, db, "") // renamed before observeRename was there
 		didMigrate := false
 		if !migrated {
 			didMigrate = migrateLegacyDefaultAvatars(ctx, db)
@@ -1124,8 +1172,32 @@ func (r *Registry) DeleteBot(ctx context.Context, idOrSlug string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	if err := r.discardFolder(bot); err != nil {
+		log.Printf("[Bots] the folder of the deleted bot %s stays: %v", bot.ID, err)
+	}
 	r.emitChange()
 	return nil
+}
+
+// discardFolder puts a deleted bot's own folder (its persona, memory and
+// notes) in the trash, or, where there is none to move it to, in
+// bots/.deleted: what it learned can still be got back (Discord: jujuxia).
+func (r *Registry) discardFolder(bot *BotProfile) error {
+	dir := r.MemoryDir(bot)
+	if dir == r.configDir || filepath.Dir(dir) != filepath.Join(r.configDir, "bots") {
+		return nil
+	}
+	if _, err := os.Lstat(dir); err != nil {
+		return nil // it never had one
+	}
+	if r.Trash != nil && r.Trash(dir) == nil {
+		return nil
+	}
+	old := filepath.Join(r.configDir, "bots", ".deleted")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		return err
+	}
+	return os.Rename(dir, filepath.Join(old, filepath.Base(dir)))
 }
 
 // ReadSoul reads a bot's SOUL.md file.
@@ -1228,14 +1300,19 @@ func (r *Registry) CreateBotFromTemplate(ctx context.Context, templateID string,
 	if tpl == nil {
 		return nil, berr(404, fmt.Sprintf("Unknown bot template: %s", templateID))
 	}
+	// Instantiate in the UI language. A template's name, description and
+	// starter SOUL are authored in English, so a Chinese (or Japanese /
+	// Russian) UI used to spin up English bots. Localize the copy first;
+	// explicit overrides below still win.
+	local := localizedTemplate(*tpl, r.language(ctx))
 	in := CreateBotInput{
-		Name:        tpl.Name,
-		Slug:        tpl.Slug,
-		Color:       tpl.Color,
-		Description: tpl.Description,
-		Soul:        tpl.Soul,
+		Name:        local.Name,
+		Slug:        local.Slug,
+		Color:       local.Color,
+		Description: local.Description,
+		Soul:        local.Soul,
 	}
-	av := tpl.Avatar
+	av := local.Avatar
 	in.Avatar = &av
 	if tpl.Model != "" {
 		m := tpl.Model

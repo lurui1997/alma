@@ -58,6 +58,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import me.yetone.alma.personal.personalGlass
 import androidx.compose.foundation.horizontalScroll
@@ -82,6 +83,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -226,7 +228,7 @@ private enum class HoldPhase { Recording, Sending }
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() }) {
+fun ComposerView(model: ThreadModel, placeholder: String? = null, more: () -> List<MenuItem> = { emptyList() }) {
     ChatStats.composer += 1
     val app: AppModel = LocalApp.current ?: return
     val lightbox = LocalLightbox.current
@@ -304,10 +306,19 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
     val textBlank by remember { derivedStateOf { text.isBlank() } }
     val textTyped by remember { derivedStateOf { text.trim().isNotEmpty() } }
     val canSend = textTyped || attachments.isNotEmpty()
-    val currentModel = app.models.firstOrNull { it.id == (model.thread?.model ?: app.selectedModel) }
+    val currentModel = app.models.firstOrNull { it.id == (model.ownModel ?: app.selectedModel) }
     val hasVision = currentModel?.vision ?: true
     // Where this thread's unsent text is kept; a new chat has none until its row exists.
-    val draftKey: String? = if (model.draftId == null || model.thread != null) model.threadId else null
+    // Words written in a side chat nobody asked anything in yet are kept
+    // under what it is beside: each blank one is another draft.
+    val draftKey: String? = when {
+        model.isSideDraft -> if (model.sideAsksAtOnce) null else model.side?.let { "side:" + it.record.parent }
+        model.draftId == null || model.thread != null -> model.threadId
+        else -> null
+    }
+    val sideChatDoor = LocalSideChatDoor.current
+    // Why "/side" opened nothing.
+    var sideNote by remember { mutableStateOf<String?>(null) }
     // While a reply streams, an empty field offers Stop; typed text turns
     // the button back into Send, which steers the running turn. Talking
     // with Alma herself there is no Stop: you just keep texting, and what
@@ -318,8 +329,8 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
     // row, as on the desktop (Discord: Alex): +, More, reasoning effort,
     // the model, then the context ring and a larger send.
     val tools = !personalChat
-    val modelId = model.thread?.model ?: app.selectedModel
-    val effort = model.thread?.reasoningEffort ?: app.reasoningEffort ?: "medium"
+    val modelId = model.ownModel ?: app.selectedModel
+    val effort = model.ownEffort ?: app.reasoningEffort ?: "medium"
     // Alma's own conversation too: its + menu says it beside the model (Discord: ian).
     // Watched, not read here: a streaming reply replaces the message list on
     // every flush, and the list (even its size through derivedStateOf) read
@@ -655,6 +666,14 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         attachments = attachments.filter { it.id != a.id }
     }
 
+    // A different draft can have an unrelated trigger at the same offset.
+    fun replaceDraft(new: String) {
+        dismissedAtStart = null
+        dismissedSlashStart = null
+        trigger = null
+        text = new
+    }
+
     // Put the thread's unsent text and attachments back into the field.
     fun restoreDraft() {
         val key = draftKey ?: return
@@ -663,7 +682,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         val (plain, refs) = ComposerReferences.unmaterialize(saved)
         justSent = null
         tokens = refs
-        text = plain
+        replaceDraft(plain)
     }
 
     fun cancelEdit() {
@@ -720,6 +739,31 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         }
     }
 
+    // "/side" and "/btw": what follows is asked beside this chat, which hears
+    // nothing of it, along with the passage quoted here.
+    fun startSideChat(question: String) {
+        val door = sideChatDoor
+        if (model.side != null || door == null) {
+            sideNote = "Side chats cannot start side chats."
+            return
+        }
+        if (model.thread == null || model.messages.isEmpty()) {
+            sideNote = "Side chats start after the first message."
+            return
+        }
+        val typed = text.trim()
+        justSent = SentEcho(typed, android.os.SystemClock.uptimeMillis())
+        if (typed.isNotEmpty()) ComposerHistory.alma.add(model.threadId, typed)
+        promptOptimizer.cancel(clearUndo = true)
+        text = ""
+        tokens = emptyList()
+        if (draftKey != null) {
+            ComposerDrafts.save(model.pairingId, draftKey, "")
+            ComposerDrafts.flush()
+        }
+        door.open(model.takeReply(), question)
+    }
+
     fun primaryAction(voice: VoiceSend? = null, spoken: Boolean = false, byKey: Boolean = false) {
         if (model.isGenerating && !(text.trim().isNotEmpty() || attachments.isNotEmpty())) {
             if (!stopGuard.beginStop(model.isGenerating)) return
@@ -740,6 +784,8 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
             val rest = BotNewChat.command(t)
             val bot = if (rest != null) app.bots.dmBot(model.threadId) else null
             if (rest != null && bot != null) return startNewChat(bot, rest)
+            val question = if (sideChatDoor != null || model.side != null) SideChat.command(t) else null
+            if (question != null) return startSideChat(question)
         }
         val files = attachments.map { FileAttachment(it.mediaType, it.dataURL, it.filename) }
         val wasEditing = model.editing != null
@@ -1152,18 +1198,19 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
             return
         }
         tokens = ComposerReferences.prune(tokens, new)
-        val (opened, closedSlash) = ComposerTrigger.open(new, dismissedSlashStart)
-        dismissedSlashStart = closedSlash
-        var next = opened
-        if (next is ComposerTrigger.At && next.start == dismissedAtStart) next = null
-        // An `@` run that begins with a picked reference's label is that
-        // reference (plus whatever follows it), not a new search — so text
-        // restored for editing, or typed after a pick, keeps the panel closed.
-        if (next is ComposerTrigger.At) {
-            val q = next.query
-            if (tokens.any { q == it.label || q.startsWith(it.label + " ") }) next = null
+        // Only what is before the caret: a blank being filled in has the rest
+        // of its prompt after it. A selected blank is no place to look, and
+        // text the field doesn't hold yet ends with the caret.
+        val caret = fieldState.selection
+        val head = when {
+            fieldState.text.toString() != new -> new
+            !caret.collapsed -> ""
+            else -> new.substring(0, caret.end)
         }
-        if (next !is ComposerTrigger.At) dismissedAtStart = null
+        val (opened, closedSlash) = ComposerTrigger.open(head, dismissedSlashStart)
+        dismissedSlashStart = closedSlash
+        val (next, closedAt) = ComposerTrigger.openAt(opened, dismissedAtStart, tokens.map { it.label })
+        dismissedAtStart = closedAt
         if (next != trigger) trigger = next
         when (next) {
             is ComposerTrigger.Slash -> loadCatalog()
@@ -1192,31 +1239,59 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         searching = false
     }
 
-    // Replace the run the trigger covers (from its `/` or `@` to the end).
+    // Text and selection as one edit: the collector that brings `text` to the
+    // field puts the caret at the end, and does nothing when the field holds
+    // the text already.
+    fun fill(new: String, selected: TextRange) {
+        text = new
+        lastEmittedText = new
+        fieldState.edit {
+            replace(0, length, new)
+            selection = selected
+        }
+    }
+
+    // A pick with text behind it: the caret goes between the two.
+    fun putBefore(tail: String, head: String) {
+        if (tail.isEmpty()) text = head else fill(ComposerTrigger.join(head, tail), TextRange(head.length))
+    }
+
+    // Replace the run the trigger covers (from its `/` or `@` to the caret).
     fun replaceRun(replacement: String) {
-        val t = trigger ?: return
-        text = text.substring(0, min(t.start, text.length)) + replacement
+        val (head, tail) = (trigger ?: return).around(text)
+        putBefore(tail, head + replacement)
     }
 
     fun pickSkill(skill: SkillInfo) {
         Haptics.selection()
-        val t = trigger
-        val base = if (t == null) text else text.substring(0, min(t.start, text.length))
-        text = if (ComposerSkills.contains(base, skill)) {
-            ComposerSkills.remove(base, skill)
-        } else {
-            val sep = if (base.isEmpty() || base.last().isWhitespace()) "" else " "
-            base + sep + ComposerSkills.token(skill) + " "
-        }
+        val (base, tail) = trigger?.around(text) ?: (text to "")
+        val (head, rest) = ComposerSkills.toggle(skill, base, tail)
+        putBefore(rest, head)
         app.scope.launch { model.toggleSkill(skill.id) }
     }
 
-    // A saved prompt is sent as the message, as the desktop does.
+    // A saved prompt is sent as the message. One with a {{blank}} stays in
+    // the field, its first blank selected to type over, as on the desktop
+    // (Discord: IceCodeNew). So does one picked inside a draft: what follows
+    // the caret may have blanks of its own.
     fun pickPrompt(prompt: PromptInfo) {
+        // The list closes with the pick; a second tap while it slides away
+        // would send the draft with its blank unfilled.
+        val run = trigger ?: return
         Haptics.selection()
-        replaceRun(prompt.content)
-        trigger = null
-        primaryAction()
+        val picked = PickedPrompt(prompt, text, run)
+        tokens = tokens + picked.references.filter { it !in tokens }
+        trigger = picked.run
+        closeTrigger()
+        val blank = picked.blank
+        if (blank == null) {
+            text = picked.text
+            primaryAction()
+            return
+        }
+        fill(blank.text, blank.range)
+        runCatching { focusRequester.requestFocus() }
+        softKeyboard?.show()
     }
 
     // A plugin's command runs on the computer; what is typed stays, as on the desktop.
@@ -1241,6 +1316,12 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         replaceRun("")
         trigger = null
         startNewChat(bot, ComposerReferences.materialize(text.trim(), tokens))
+    }
+
+    fun runSide() {
+        replaceRun("")
+        trigger = null
+        startSideChat(ComposerReferences.materialize(text.trim(), tokens))
     }
 
     fun pickKind(kind: ReferenceKindInfo) {
@@ -1370,7 +1451,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
             // The words put here on purpose are not a keyboard's echo.
             justSent = null
             tokens = refs
-            text = plain
+            replaceDraft(plain)
             runCatching { focusRequester.requestFocus() }
         }
     }
@@ -1385,10 +1466,10 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
         justSent = null
         if (text.isBlank()) {
             tokens = refs
-            text = plain
+            replaceDraft(plain)
         } else {
             tokens = tokens + refs
-            text = plain + "\n" + text
+            replaceDraft(plain + "\n" + text)
         }
         // The files are back with the words; a photo's chip is drawn from its
         // data off the main thread and lands in the chip already there.
@@ -1423,6 +1504,10 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
             runCatching { focusRequester.requestFocus() }
             softKeyboard?.show()
         }
+    }
+    OnChange(model.composeToken) { _, _ ->
+        runCatching { focusRequester.requestFocus() }
+        softKeyboard?.show()
     }
 
     // MARK: layout
@@ -1487,6 +1572,8 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                     canNew = app.bots.dmBot(model.threadId) != null,
                     onSkill = ::pickSkill, onPrompt = ::pickPrompt, onPlugin = ::pickPlugin, onCompact = ::runCompact,
                     onNew = ::runNew,
+                    canSide = sideChatDoor != null && model.thread != null && model.messages.isNotEmpty(),
+                    onSide = ::runSide,
                 )
             }
         }
@@ -1586,13 +1673,13 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                         val s = ComposerHistory.alma.step(model.threadId, older = up, text = text) ?: return@historySwipe
                         Haptics.selection()
                         justSent = null
-                        text = s
+                        replaceDraft(s)
                     },
                 contentAlignment = Alignment.CenterStart,
             ) {
                 if (textEmpty && hold == null) {
                     T(
-                        if (model.editing != null) "Edit message" else if (model.leading) me.yetone.alma.lead.LeadL.placeholder else if (holdOnField) HoldToTalk.Words.placeholder else "Message Alma",
+                        if (model.editing != null) "Edit message" else if (model.leading) me.yetone.alma.lead.LeadL.placeholder else placeholder ?: if (holdOnField) HoldToTalk.Words.placeholder else "Message Alma",
                         IosFont.message, Sys.tertiaryLabel, maxLines = 1,
                     )
                 }
@@ -1605,6 +1692,16 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                 val marks = rememberComposerMarks(fieldState) { ComposerMarks.chatPieces(it, tokens, skillNames) }
                 BasicTextField(
                     state = fieldState,
+                    inputTransformation = remember {
+                        InputTransformation {
+                            // Replacing the marker starts a new run. Editing its query doesn't.
+                            for (i in 0 until changes.changeCount) {
+                                val replaced = changes.getOriginalRange(i)
+                                if (dismissedAtStart?.let { it in replaced } == true) dismissedAtStart = null
+                                if (dismissedSlashStart?.let { it in replaced } == true) dismissedSlashStart = null
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().padding(end = trailingAccessoryDp)
                         .alpha(if (hold == null) 1f else 0f).focusRequester(focusRequester)
                         .contentReceiver(imageReceiver)
@@ -1682,7 +1779,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                                         Haptics.selection()
                                         promptOptimizer.popUndo()?.let { (orig, origTokens) ->
                                             tokens = origTokens
-                                            text = orig
+                                            replaceDraft(orig)
                                         }
                                     }
                                     .semantics { contentDescription = L10n.tr("Undo optimization") },
@@ -1709,7 +1806,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                                             currentText = { text },
                                             apply = { optimized, nextTokens ->
                                                 tokens = nextTokens
-                                                text = optimized
+                                                replaceDraft(optimized)
                                             },
                                         )
                                     }
@@ -1788,7 +1885,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                         // titled only with the model's name went unnoticed; Discord: ferock).
                         if (personalChat) {
                             add(MenuItem.Divider)
-                            val current = app.models.firstOrNull { it.id == (model.thread?.model ?: app.selectedModel) }
+                            val current = app.models.firstOrNull { it.id == (model.ownModel ?: app.selectedModel) }
                             // And how full its context is, which the ring says elsewhere (Discord: ian).
                             val usage = model.contextUsage?.takeIf { model.messages.isNotEmpty() }
                             val sub = listOfNotNull(current?.name, usage?.let { L10n.tr("Context") + " ${it.shown}%" }).joinToString(" · ").ifEmpty { null }
@@ -1803,7 +1900,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                 )
                 BackHandler(enabled = attachMenu.open) { attachMenu.dismiss() }
                 if (showModelPicker) {
-                    ModelPickerView(model.thread?.id, model.thread?.model, model.thread?.reasoningEffort, model.thread?.speed) { showModelPicker = false }
+                    ModelPickerView(model.settingId, model.ownModel, model.ownEffort, model.ownSpeed) { showModelPicker = false }
                 }
                 desktop?.let { d -> ComputerSheet(d) { desktop = null } }
             }
@@ -1824,7 +1921,7 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
                 if (currentModel?.reasoning == true) {
                     ComposerEffortButton(modelLevels(currentModel), effort, { level ->
                         app.updateReasoningEffort(level)
-                        val id = model.thread?.id
+                        val id = model.settingId
                         if (id != null) app.scope.launch { app.setThreadEffort(id, level) } else model.applyEffort(level)
                     }, Modifier.layoutId(ComposerBarLayout.YIELDS))
                 }
@@ -1934,6 +2031,15 @@ fun ComposerView(model: ThreadModel, more: () -> List<MenuItem> = { emptyList() 
             showCamera = false
             if (bmp != null) addImage { AttachmentImage.jpeg(bmp) }
         }
+    }
+
+    sideNote?.let { note ->
+        IosAlert(
+            title = note,
+            message = null,
+            buttons = listOf(AlertButton("OK", AlertButton.Role.Cancel)),
+            onDismiss = { sideNote = null },
+        )
     }
 
     newChatError?.let { msg ->

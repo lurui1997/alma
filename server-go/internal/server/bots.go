@@ -29,6 +29,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/store"
 	"github.com/yetone/alma/server-go/internal/threadshttp"
 	"github.com/yetone/alma/server-go/internal/toolgen"
+	"github.com/yetone/alma/server-go/internal/trash"
 	"github.com/yetone/alma/server-go/internal/turnprep"
 	"github.com/yetone/alma/server-go/internal/xmas"
 )
@@ -36,6 +37,7 @@ import (
 type activeTurnBot struct {
 	BotID        string
 	RoomThreadID string
+	Model        string // "provider:model" the turn runs on ("": not known yet)
 }
 
 type turnBotMap struct {
@@ -43,7 +45,7 @@ type turnBotMap struct {
 	m  map[string]activeTurnBot
 }
 
-func (t *turnBotMap) set(threadID, botID, roomThreadID string) {
+func (t *turnBotMap) set(threadID, botID, roomThreadID, model string) {
 	if threadID == "" {
 		return
 	}
@@ -56,7 +58,7 @@ func (t *turnBotMap) set(threadID, botID, roomThreadID string) {
 	if t.m == nil {
 		t.m = map[string]activeTurnBot{}
 	}
-	t.m[threadID] = activeTurnBot{BotID: botID, RoomThreadID: roomThreadID}
+	t.m[threadID] = activeTurnBot{BotID: botID, RoomThreadID: roomThreadID, Model: model}
 }
 
 func (t *turnBotMap) get(threadID string) (activeTurnBot, bool) {
@@ -75,10 +77,17 @@ func (t *turnBotMap) clear(threadID string) {
 func (s *Server) initBots(ths *threadshttp.Service, gen *toolgen.Service) {
 	s.botThreads = ths
 	reg := bots.NewRegistry(s.DB, userConfigDir(""))
+	reg.Trash = trash.Item
 	orch := bots.NewOrchestrator(reg)
 	host := &serverBotHost{s: s, ths: ths, gen: gen}
 	orch.Attach(host)
 	s.Bots = orch
+
+	// Bots created from a template are instantiated in Settings → General →
+	// Language, so "+ 设计师" on a Chinese UI makes a 设计师 bot, not "Designer".
+	if s.Personal != nil && s.Personal.Node != nil {
+		reg.SetUILanguage(s.Personal.Node.UILanguage)
+	}
 
 	if s.Personal != nil {
 		onFinished := func(ctx context.Context, run *jsonx.Object) {
@@ -619,6 +628,9 @@ func (s *Server) botAuthorForThread(ctx context.Context, threadID string) *jsonx
 		o.Set("avatar", *a.Avatar)
 	}
 	o.Set("color", a.Color)
+	if cur, ok := s.turnBots.get(threadID); ok && cur.BotID == bot.ID {
+		stampBotRan(ctx, s.DB(), o, cur.Model)
+	}
 	return o
 }
 
@@ -664,7 +676,11 @@ func (s *Server) botPromptOverrides(ctx context.Context, threadID string, e turn
 	}
 	bot, roomID := s.resolveTurnBot(ctx, threadID, e.BotID, e.RoomThreadID)
 	if bot != nil {
-		s.turnBots.set(threadID, bot.ID, roomID)
+		model := e.Model
+		if e.Retry != nil && e.Retry.Model != "" {
+			model = e.Retry.Model // a backup model's attempt
+		}
+		s.turnBots.set(threadID, bot.ID, roomID, model)
 	}
 	if bot != nil && !bot.IsDefault {
 		out.SoulPath = bot.SoulPath
@@ -1009,6 +1025,16 @@ func (h *serverBotHost) StopGeneration(threadID string) {
 	}
 }
 
+func botLaneUserMessage(opts bots.StartBotTurnOpts) *jsonx.Object {
+	part := jsonx.NewObject()
+	part.Set("type", "text")
+	part.Set("text", opts.UserText)
+	um := jsonx.NewObject()
+	um.Set("role", "user")
+	um.Set("parts", append([]any{part}, opts.FileParts...))
+	return um
+}
+
 func (h *serverBotHost) StartBotTurn(ctx context.Context, opts bots.StartBotTurnOpts) error {
 	if h.s.Threads == nil {
 		return fmt.Errorf("threads service unavailable")
@@ -1035,20 +1061,13 @@ func (h *serverBotHost) StartBotTurn(ctx context.Context, opts bots.StartBotTurn
 	}
 	// Remember active bot for this thread before launching the turn so
 	// idleGenerating, InsertTurnAssistant, and Bash env all resolve it immediately.
-	h.s.turnBots.set(opts.ThreadID, opts.BotID, opts.RoomThreadID)
+	h.s.turnBots.set(opts.ThreadID, opts.BotID, opts.RoomThreadID, model)
 
 	data := jsonx.NewObject()
 	data.Set("threadId", opts.ThreadID)
 	data.Set("model", model)
 	if opts.UserText != "" {
-		// A room lane is shown the room's new messages as its user message.
-		part := jsonx.NewObject()
-		part.Set("type", "text")
-		part.Set("text", opts.UserText)
-		um := jsonx.NewObject()
-		um.Set("role", "user")
-		um.Set("parts", []any{part})
-		data.Set("userMessage", um)
+		data.Set("userMessage", botLaneUserMessage(opts))
 	} else {
 		data.Set("userMessage", nil)
 	}
@@ -1102,6 +1121,7 @@ func (h *serverBotHost) PostRoomMessage(ctx context.Context, threadID, text stri
 			ba.Set("avatar", *botAuthor.Avatar)
 		}
 		ba.Set("color", botAuthor.Color)
+		stampBotRan(ctx, db, ba, botAuthor.Model)
 		md.Set("botAuthor", ba)
 	}
 	if len(personalMeta) > 0 {
@@ -1272,10 +1292,24 @@ func (h *serverBotHost) RoomLog(ctx context.Context, threadID string, limit int)
 		line := roomAuthor(mo, md)
 		authors[id] = line
 		text := extractTextParts(mo)
+		var files []any
+		parts, _ := mo.Val("parts").([]any)
+		for _, p := range parts {
+			part, ok := jsonx.AsObject(p)
+			if !ok || part.Val("type") != "file" {
+				continue
+			}
+			if url, _ := part.Val("url").(string); url != "" {
+				files = append(files, part)
+			}
+		}
+		if text == "" && len(files) > 0 {
+			text = "[attachment]"
+		}
 		if line.Kind == "" || text == "" || personal.IsQuietRunReply(text) || jsonx.Truthy(md.Val("personalDuplicateOf")) {
 			continue
 		}
-		line.ID, line.Text, line.Seq = id, text, seq
+		line.ID, line.Text, line.FileParts, line.Seq = id, text, files, seq
 		if createdRaw.Valid {
 			if t, err := time.Parse(time.RFC3339Nano, createdRaw.String); err == nil {
 				line.At = t

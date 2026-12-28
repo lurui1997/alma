@@ -6,7 +6,9 @@ package herdr
 //
 //	/api/herdr-remote/<token>/<host>/api/herdr/...       HTTP
 //	/api/herdr-remote/<token>/<host>/ws/herdr...         WebSocket
+//	/api/herdr-remote/<token>/<host>/api/health          whether it has a desktop
 //	/api/herdr-remote/<token>/<host>/ws/screen           the Mac's screen
+//	/api/herdr-remote/<token>/<host>/ws/chrome           a tab of its Chrome (Remote Browser)
 //	/api/herdr-remote/<token>/<host>/screen              that screen as a web page
 //	/api/herdr-remote/<token>/<host>/api/simulators      its simulators
 //	/api/herdr-remote/<token>/<host>/ws/simulator/<id>   one simulator
@@ -720,6 +722,8 @@ var (
 		lazyre.New(`^/api/herdr/[^/]`),
 		lazyre.New(`^/ws/herdr(/[a-z]+)?$`),
 		lazyre.New(`^/ws/screen$`),
+		lazyre.New(`^/api/health$`),
+		lazyre.New(`^/ws/chrome$`),
 		lazyre.New(`^/api/simulators(/([A-Fa-f0-9-]{36}|android:[A-Za-z0-9._-]{1,128})/(boot|shutdown))?$`),
 		lazyre.New(`^/ws/simulator/([A-Fa-f0-9-]{36}|android:[A-Za-z0-9._-]{1,128})$`),
 	}
@@ -763,6 +767,14 @@ func (m *RemoteHosts) ParsePath(pathAndQuery string) (host, rest string, ok bool
 
 var rmtHopHeaders = map[string]bool{
 	"connection": true, "keep-alive": true, "transfer-encoding": true, "content-encoding": true, "content-length": true,
+	"host": true, "upgrade": true, "origin": true, "referer": true, "cookie": true,
+}
+
+// rmtRespHopHeaders keeps Content-Length on tunneled responses (RemoteClient
+// already deletes it whenever it decompresses gzip) so HEAD and 206 Partial
+// Content video range responses carry their exact length to WKWebView/AVFoundation.
+var rmtRespHopHeaders = map[string]bool{
+	"connection": true, "keep-alive": true, "transfer-encoding": true, "content-encoding": true,
 	"host": true, "upgrade": true, "origin": true, "referer": true, "cookie": true,
 }
 
@@ -906,7 +918,7 @@ func (m *RemoteHosts) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer res.Body.Close()
 	for k, v := range res.Header {
-		if !rmtHopHeaders[strings.ToLower(k)] {
+		if !rmtRespHopHeaders[strings.ToLower(k)] {
 			w.Header().Set(k, v)
 		}
 	}

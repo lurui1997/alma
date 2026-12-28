@@ -14,6 +14,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
@@ -503,6 +504,9 @@ fun ThreadsView(app: AppModel) {
     // change ran the whole page again, under an open chat too
     // (postmortem/414).
     val pace = remember { ListPace() }
+    val turn = remember { ListTurn() }
+    val view = androidx.compose.ui.platform.LocalView.current
+    turn.Steps()
     SideEffect { pace.cover(listCovered || (!wide && phoneSide == SidebarSide.Herdr && !draggingSide)) }
     val shape = rememberListShape(
         app,
@@ -654,6 +658,7 @@ fun ThreadsView(app: AppModel) {
     // Kept across recompositions: a new RowActions each time the list
     // recomposed (every thread event) recomposed every visible row with it.
     val gtdLayout = layout == ThreadsLayout.Gtd
+    val pickActions = remember(app) { PickActions(app) { picking = null } }
     val actions = remember(app, wide, gtdLayout, picking) {
         RowActions(
             app = app,
@@ -663,6 +668,7 @@ fun ThreadsView(app: AppModel) {
             copyReference = ::copyReference,
             gtdLayout = gtdLayout,
             picking = picking,
+            picked = pickActions,
             leadFold = leadFold,
             pick = { id ->
                 Haptics.selection()
@@ -846,10 +852,11 @@ fun ThreadsView(app: AppModel) {
                 if (new != layout) {
                     Haptics.selection()
                     places.switch(layout, new, listState, above = if (wide) 0 else 1)
+                    turn.begin(view.display?.refreshRate ?: 60f)
                     layout = new
                     Defaults.set("threads.layout", new.key)
                 }
-            }, Modifier.padding(horizontal = ChatHome.margin, vertical = 4.dp)) {
+            }, { next -> scope.launch(Dispatchers.Default) { ListShapes.of(app).ready(next) } }, Modifier.padding(horizontal = ChatHome.margin, vertical = 4.dp)) {
                 if (layout != ThreadsLayout.Recents && shape.hasChats) ArrangeMenu()
             }
             if (layout == ThreadsLayout.Projects && spacesNow.isNotEmpty() && !searching && shape.hasChats) {
@@ -947,6 +954,9 @@ fun ThreadsView(app: AppModel) {
                         }
                     }
                     Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+                    // The half not picked stays built beside this one: its marks rest.
+                    val chatsShown = sidebar || phoneSide == SidebarSide.Alma || draggingSide
+                    androidx.compose.runtime.CompositionLocalProvider(me.yetone.alma.design.LocalHalfShown provides chatsShown) {
                     PullToRefreshBox(
                         isRefreshing = false,
                         onRefresh = {
@@ -1002,7 +1012,7 @@ fun ThreadsView(app: AppModel) {
                             onDispose { pace.hand.list = null }
                         }
                         LazyColumn(
-                            Modifier.fillMaxSize().watchHand(pace.hand).glassSource().testTag("threadsList"),
+                            Modifier.fillMaxSize().watchHand(pace.hand).glassSource().testTag("threadsList").arrivesFromStart(turn),
                             state = listState,
                             contentPadding = PaddingValues(bottom = 24.dp + 60.dp + iosBottomInset),
                         ) {
@@ -1031,6 +1041,7 @@ fun ThreadsView(app: AppModel) {
                             }
                         }
                     }
+                    }
                     val herdrActive = !sidebar && (phoneSide == SidebarSide.Herdr || draggingSide)
                     if (!sidebar && (herdrWarmed || herdrActive)) {
                         Box(
@@ -1044,6 +1055,7 @@ fun ThreadsView(app: AppModel) {
                                 me.yetone.alma.app.LocalApp provides app,
                                 me.yetone.alma.agents.LocalHerdrComputer provides null,
                                 LocalSidePick provides { s -> pickSide(s) },
+                                me.yetone.alma.design.LocalHalfShown provides herdrActive,
                             ) {
                                 me.yetone.alma.agents.AgentsHomeView(
                                     embeddedInPhoneHost = true,
@@ -1076,18 +1088,12 @@ fun ThreadsView(app: AppModel) {
                 val picked = picking
                 if (picked != null) {
                     val ts = app.threads.filter { it.id in picked }
-                    val allFav = ts.isNotEmpty() && ts.all { app.isFavorited(it) }
                     ThreadPickBar(
-                        picked.size, allFav,
+                        picked.size, pickActions.allFavorited(ts), pickActions.canArchive(ts),
                         Modifier.align(Alignment.BottomCenter).windowInsetsPadding(iosBottomInsets).padding(bottom = 8.dp),
-                        favorite = {
-                            Haptics.selection(); picking = null
-                            app.scope.launch { for (t in ts) if (app.isFavorited(t) == allFav) app.toggleFavorite(t) }
-                        },
-                        delete = {
-                            Haptics.impact(Haptics.Impact.Medium); picking = null
-                            app.undoDelete.delete(ts.mapTo(LinkedHashSet()) { it.id })
-                        },
+                        favorite = { pickActions.favorite(ts) },
+                        archive = { pickActions.archive(ts) },
+                        delete = { pickActions.delete(ts) },
                         done = { Haptics.selection(); picking = null },
                     )
                 } else if (sidebar) {
@@ -1328,11 +1334,39 @@ internal class RowActions(
     val gtdLayout: Boolean = false,
     /** Select mode: the chats picked, null when it is off (ThreadPickBar). */
     val picking: Set<String>? = null,
+    val picked: PickActions? = null,
     /** Starts select mode with a chat, or flips a chat in it. */
     val pick: ((String) -> Unit)? = null,
     /** Which Leads have their chats folded under them; null where rows do not nest. */
     val leadFold: LeadFold? = null,
 )
+
+@Stable
+internal class PickActions(private val app: AppModel, private val leave: () -> Unit) {
+    fun allFavorited(ts: List<ChatThread>) = ts.isNotEmpty() && ts.all { app.isFavorited(it) }
+    fun canArchive(ts: List<ChatThread>) = app.status.isOnline && ts.any { app.canArchive(it) }
+    fun favorite(ts: List<ChatThread>) {
+        Haptics.selection(); leave()
+        val all = allFavorited(ts)
+        app.scope.launch { for (t in ts) if (app.isFavorited(t) == all) app.toggleFavorite(t) }
+    }
+    fun archive(ts: List<ChatThread>) {
+        Haptics.selection(); leave()
+        app.scope.launch { app.archiveThreads(ts.mapTo(HashSet()) { it.id }) }
+    }
+    fun delete(ts: List<ChatThread>) {
+        Haptics.impact(Haptics.Impact.Medium); leave()
+        app.undoDelete.delete(ts.mapTo(LinkedHashSet()) { it.id })
+    }
+    fun menu(ts: List<ChatThread>): List<MenuItem> {
+        val all = allFavorited(ts)
+        return listOf(
+            MenuItem(if (all) "Unfavorite" else "Favorite", if (all) "star.slash" else "star") { favorite(ts) },
+            MenuItem("Archive", "archivebox", enabled = canArchive(ts)) { archive(ts) },
+            MenuItem("Delete", "trash", destructive = true) { delete(ts) },
+        )
+    }
+}
 
 /** A Lead's chats folded under it in the list: the computer's
  *  ui.foldLeadThreads by default, a tap on a Lead's chevron flips that
@@ -1410,19 +1444,21 @@ private data class BotsSheet(val newRoom: Boolean = false, val withBot: String? 
 @Composable
 private fun rememberListClock(): ListClock {
     val context = LocalContext.current
-    val chinese = me.yetone.alma.support.L10n.chinese
+    val lang = me.yetone.alma.support.L10n.lang
     fun now(): ListClock {
         val system = java.util.Locale.getDefault()
         // The UI's language can be another than the phone's.
         val locale = when {
-            chinese -> if (system.language == "zh") system else java.util.Locale.SIMPLIFIED_CHINESE
-            else -> if (system.language == "zh") java.util.Locale.ENGLISH else system
+            lang == system.language && (lang != "zh" || me.yetone.alma.support.L10n.isTraditional(system) == me.yetone.alma.support.L10n.traditional) -> system
+            lang == "zh" -> me.yetone.alma.support.L10n.chineseLocale
+            lang == "ko" -> java.util.Locale.KOREA
+            else -> if (system.language == "zh" || system.language == "ko") java.util.Locale.ENGLISH else system
         }
         val zone = java.time.ZoneId.systemDefault()
         return ListClock(java.time.LocalDate.now(zone), zone, locale, android.text.format.DateFormat.is24HourFormat(context))
     }
-    var clock by remember(chinese) { mutableStateOf(now()) }
-    DisposableEffect(context, chinese) {
+    var clock by remember(me.yetone.alma.support.L10n.choice) { mutableStateOf(now()) }
+    DisposableEffect(context, lang) {
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, i: android.content.Intent) { clock = now() }
         }
@@ -1436,7 +1472,7 @@ private fun rememberListClock(): ListClock {
         androidx.core.content.ContextCompat.registerReceiver(context, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { context.unregisterReceiver(receiver) }
     }
-    androidx.lifecycle.compose.LifecycleResumeEffect(chinese) { clock = now(); onPauseOrDispose { } }
+    androidx.lifecycle.compose.LifecycleResumeEffect(lang) { clock = now(); onPauseOrDispose { } }
     return clock
 }
 

@@ -26,6 +26,8 @@ type RoomLine struct {
 	Text  string
 	// Quotes is what the message replies to or quotes, in the order picked.
 	Quotes []RoomQuote
+	// FileParts are the message's file parts, pictures included.
+	FileParts []any
 	// Seq orders the room's messages (the row's insertion order); a bot's
 	// seen cursor is a Seq.
 	Seq int64
