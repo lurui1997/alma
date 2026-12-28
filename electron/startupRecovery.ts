@@ -33,13 +33,18 @@ export function hasInterruptedToolCall(parts: Part[] | undefined): boolean {
 }
 
 export function shouldResumeAfterRestart(args: {
+    /**
+     * The thread is a bot room's lane (bot-lane.ts). Its answer would stay in
+     * the hidden thread, so the room resumes it (server-go roomlane_resume.go).
+     */
+    botLane?: boolean;
     wasGenerating: boolean;
     updatedAtMs: number;
     nowMs: number;
     lastMessage: { role?: string; parts?: Part[] } | null | undefined;
 }): boolean {
     const { wasGenerating, updatedAtMs, nowMs, lastMessage } = args;
-    if (!lastMessage) return false;
+    if (args.botLane || !lastMessage) return false;
     const age = nowMs - updatedAtMs;
     if (wasGenerating && age <= STUCK_GENERATION_WINDOW_MS && (lastMessage.role === 'assistant' || lastMessage.role === 'user')) return true;
     if (age > INTERRUPTED_TOOL_WINDOW_MS) return false;
@@ -146,6 +151,15 @@ export async function startRecoveryTurn(
         console.error(`[StartupRecovery] Resumed turn in thread ${thread.id} failed:`, err);
     });
     return 'started';
+}
+
+/**
+ * Whether the thread's cut-off run goes on after its recovery. A turn that was
+ * started counts at once: it is prepared for a while before the thread reads
+ * as busy, and asking only that marked the run it had just resumed as failed.
+ */
+export function recoveryHolds(outcome: 'started' | 'busy' | 'no-model' | undefined, busyNow: boolean): boolean {
+    return outcome === 'started' || busyNow;
 }
 
 export interface SubagentRecoveryDeps {

@@ -296,6 +296,7 @@ func TestGoalBoardDAGAndCycleDetection(t *testing.T) {
 
 type fakeHost struct {
 	mu           sync.Mutex
+	threadErr    error // what RenameThread and DeleteThread fail with
 	db           *sql.DB
 	startedTurns []StartBotTurnOpts
 	posted       []postedMsg
@@ -326,6 +327,14 @@ type fakeHost struct {
 	turnFn    func(opts StartBotTurnOpts, stop <-chan struct{}) (text, errText string)
 	laneStopN int
 	notified  []string
+	// stopFn, when set, decides whether a stop of a lane's turn is carried
+	// out (n: how many stops that lane has had, this one included).
+	stopFn   func(lane string, n int) bool
+	laneAsks map[string]int
+	// startErr fails a lane's turn before it starts.
+	startErr func(lane string) error
+	// unstored: a turn's message is not in the lane yet when it is stopped.
+	unstored bool
 
 	// Every broadcast, under its own lock: the orchestrator may broadcast
 	// while a test holds mu.
@@ -385,6 +394,7 @@ type postedMsg struct {
 	text     string
 	botID    string
 	source   string
+	model    string // what the author says it was written with
 }
 
 func (f *fakeHost) CreateRoomThread(ctx context.Context, title, _, _ string) (string, error) {
@@ -396,22 +406,39 @@ func (f *fakeHost) CreateRoomThread(ctx context.Context, title, _, _ string) (st
 	return id, err
 }
 
-func (f *fakeHost) RenameThread(_ context.Context, _, _ string) {}
-func (f *fakeHost) DeleteThread(_ context.Context, id string) {
+func (f *fakeHost) RenameThread(_ context.Context, _, _ string) error { return f.threadErr }
+func (f *fakeHost) DeleteThread(_ context.Context, id string) error {
 	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.threadErr != nil {
+		return f.threadErr
+	}
 	delete(f.lanes, id)
-	f.mu.Unlock()
+	return nil
 }
 func (f *fakeHost) ThreadModel(_ context.Context, _ string) string { return "p:m" }
 func (f *fakeHost) DefaultModel(_ context.Context) string          { return "p:m" }
-func (f *fakeHost) IsGenerating(_ string) bool {
+func (f *fakeHost) IsGenerating(threadID string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if _, lane := f.lanes[threadID]; lane {
+		return f.laneStops[threadID] != nil
+	}
 	return f.generating
 }
 func (f *fakeHost) StopGeneration(threadID string) {
 	f.mu.Lock()
 	stop, lane := f.laneStops[threadID]
+	if lane && f.stopFn != nil {
+		if f.laneAsks == nil {
+			f.laneAsks = map[string]int{}
+		}
+		f.laneAsks[threadID]++
+		if !f.stopFn(threadID, f.laneAsks[threadID]) {
+			f.mu.Unlock()
+			return // the turn runs on, as Node's did when the stop never got there
+		}
+	}
 	if lane {
 		delete(f.laneStops, threadID)
 		close(stop)
@@ -430,6 +457,12 @@ func (f *fakeHost) StopGeneration(threadID string) {
 func (f *fakeHost) StartBotTurn(_ context.Context, opts StartBotTurnOpts) error {
 	f.mu.Lock()
 	_, lane := f.lanes[opts.ThreadID]
+	if lane && f.startErr != nil {
+		if err := f.startErr(opts.ThreadID); err != nil {
+			f.mu.Unlock()
+			return err
+		}
+	}
 	if lane {
 		if _, busy := f.laneStops[opts.ThreadID]; busy {
 			f.mu.Unlock()
@@ -442,7 +475,9 @@ func (f *fakeHost) StartBotTurn(_ context.Context, opts StartBotTurnOpts) error 
 			f.laneTexts = map[string][]string{}
 		}
 		f.laneStops[opts.ThreadID] = make(chan struct{})
-		f.laneTexts[opts.ThreadID] = append(f.laneTexts[opts.ThreadID], opts.UserText)
+		if !f.unstored {
+			f.laneTexts[opts.ThreadID] = append(f.laneTexts[opts.ThreadID], opts.UserText)
+		}
 	}
 	f.startedTurns = append(f.startedTurns, opts)
 	fn := f.turnFn
@@ -538,7 +573,11 @@ func (f *fakeHost) CreateRoomLane(_ context.Context, room, botID, _, _ string) (
 	return id, nil
 }
 
-func (f *fakeHost) ThreadMessageCount(_ context.Context, _ string) int { return 0 }
+func (f *fakeHost) ThreadMessageCount(_ context.Context, threadID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.laneTexts[threadID])
+}
 
 func (f *fakeHost) NotifyRoomReply(_ context.Context, _, messageID string) {
 	f.mu.Lock()
@@ -550,12 +589,12 @@ func (f *fakeHost) PostRoomMessage(_ context.Context, threadID, text string, aut
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.msgSeq++
-	bid := ""
+	bid, ran := "", ""
 	if author != nil {
-		bid = author.BotID
+		bid, ran = author.BotID, author.Model
 	}
 	id := "msg_" + strconv.Itoa(f.msgSeq)
-	f.posted = append(f.posted, postedMsg{threadID: threadID, text: text, botID: bid, source: source})
+	f.posted = append(f.posted, postedMsg{threadID: threadID, text: text, botID: bid, source: source, model: ran})
 	if f.msgTexts == nil {
 		f.msgTexts = map[string]string{}
 	}
@@ -699,7 +738,7 @@ func TestOrchestratorSchedulingMentionsCircuitBreakersAndGoalDispatch(t *testing
 	}
 	host.mu.Unlock()
 	host.human("Let's plan the launch.")
-	if err := orch.OnUserMessage(ctx, room.ThreadID, "Let's plan the launch."); err != nil {
+	if err := orch.OnUserMessage(ctx, room.ThreadID, "", "Let's plan the launch."); err != nil {
 		t.Fatal(err)
 	}
 	waitForCondition(t, 2*time.Second, func() bool {
@@ -776,6 +815,57 @@ func TestOrchestratorSchedulingMentionsCircuitBreakersAndGoalDispatch(t *testing
 	}
 	if gFinal.Status != "review" {
 		t.Fatalf("expected goal status=review once all tasks done, got %q", gFinal.Status)
+	}
+}
+
+func TestGoalFailedDependencyWakesRoomBotsWhenBlocked(t *testing.T) {
+	ctx := context.Background()
+	db, dir := openTestDB(t)
+	reg := NewRegistry(func() *sql.DB { return db }, dir)
+	_, _ = reg.EnsureDefaultBot(ctx, "th_main")
+	des, err := reg.CreateBot(ctx, CreateBotInput{Name: "Des", Slug: "des"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev, err := reg.CreateBot(ctx, CreateBotInput{Name: "Dev", Slug: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orch := NewOrchestrator(reg)
+	fastRoomTiming(t, orch)
+	host := &fakeHost{db: db}
+	orch.Attach(host)
+
+	room, err := orch.CreateRoom(ctx, CreateRoomInput{
+		Title:        "Blocked DAG Room",
+		MemberBotIDs: []string{des.ID, dev.ID},
+		LeadBotID:    des.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := orch.Goals.UpsertGoal(ctx, room.ThreadID, UpsertGoalInput{Title: "Ship", LeadBotID: des.ID}); err != nil {
+		t.Fatal(err)
+	}
+	t1, err := orch.Goals.AddTask(ctx, room.ThreadID, AddGoalTaskInput{Title: "Design", OwnerBotID: des.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := orch.Goals.AddTask(ctx, room.ThreadID, AddGoalTaskInput{Title: "Build", OwnerBotID: dev.ID, DependsOn: []string{t1.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := orch.ApproveAndStartGoal(ctx, room.ThreadID); err != nil {
+		t.Fatal(err)
+	}
+
+	orch.OnBackgroundRunFinished(ctx, room.ThreadID, t1.ID, "run_"+t1.ID, "th_"+t1.ID, "failed", "", "Interrupted (Alma quit while it ran)")
+
+	orch.mu.Lock()
+	st := orch.rooms[room.ThreadID]
+	woke := st != nil && st.activeLocked()
+	orch.mu.Unlock()
+	if !woke {
+		t.Fatal("expected room bots to wake when remaining todo tasks are blocked on a failed dependency")
 	}
 }
 
@@ -889,6 +979,37 @@ func TestRoutesAndTurnTokenAntiSpoofing(t *testing.T) {
 	})
 	if rec.Code != 200 {
 		t.Fatalf("expected 200 when designer edits own SOUL, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Its own USER.md is the user's to write; saved blank it is gone.
+	if rec = doReq("GET", "/api/bots/"+desID, nil, nil); !strings.Contains(rec.Body.String(), `"user":""`) {
+		t.Fatalf("a bot says whether it has a USER.md of its own: %s", rec.Body.String())
+	}
+	if rec = doReq("PUT", "/api/bots/"+desID+"/user", map[string]any{"content": "x"}, map[string]string{"X-Alma-Turn-Token": desTok}); rec.Code != 403 {
+		t.Fatalf("a turn rewrote who the bot talks with: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = doReq("PUT", "/api/bots/"+desID+"/user", map[string]any{"content": "Sam, my partner"}, nil)
+	if rec.Code != 200 {
+		t.Fatalf("USER.md: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doReq("GET", "/api/bots/"+desID, nil, nil); !strings.Contains(rec.Body.String(), `"user":"Sam, my partner"`) {
+		t.Fatalf("USER.md didn't stay: %s", rec.Body.String())
+	}
+	if rec = doReq("PUT", "/api/bots/"+desID+"/user", map[string]any{"content": " \n"}, nil); rec.Code != 200 {
+		t.Fatalf("blank USER.md: %d %s", rec.Code, rec.Body.String())
+	}
+	des, err := reg.GetBot(context.Background(), desID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(des.SoulPath), "USER.md")); !os.IsNotExist(err) {
+		t.Fatalf("a blank USER.md was kept (%v)", err)
+	}
+	if rec = doReq("PUT", "/api/bots/"+DefaultBotID+"/user", map[string]any{"content": "x"}, nil); rec.Code != 400 {
+		t.Fatalf("the default bot's USER.md is the shared one: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec = doReq("GET", "/api/bots/"+DefaultBotID, nil, nil); strings.Contains(rec.Body.String(), `"user":`) {
+		t.Fatalf("the default bot offers a USER.md of its own: %s", rec.Body.String())
 	}
 
 	// Forged/invalid token on tool call -> 401 on resolveCallerBotID!

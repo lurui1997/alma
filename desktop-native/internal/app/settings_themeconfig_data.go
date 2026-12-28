@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/yetone/alma/desktop-native/internal/lazyre"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
@@ -195,7 +196,7 @@ func tcMap(typ string, b map[string]string) tcCSSVars {
 			sidebar: tcC(b["black"]), sidebarFg: tcC(b["white"]),
 			sidebarAccent: tcC(b["black2"]), sidebarAccFg: tcC(b["white"]),
 			sidebarBorder: tcC(b["white"] + "20"),
-			chatUserBg:    tcC(b["darker_black"]), chatUserFg: tcC(b["white"]),
+			chatUserBg:    tcBubble(b, "chat_bubble_bg", "darker_black"), chatUserFg: tcBubble(b, "chat_bubble_fg", "white"),
 			primaryHex: b["blue"], secondaryHex: b["darker_black"], destructiveHex: b["red"],
 		}
 	}
@@ -212,7 +213,7 @@ func tcMap(typ string, b map[string]string) tcCSSVars {
 		sidebar: tcC(b["darker_black"]), sidebarFg: tcC(b["white"]),
 		sidebarAccent: tcC(b["one_bg"]), sidebarAccFg: tcC(b["white"]),
 		sidebarBorder: tcC(b["grey"]),
-		chatUserBg:    tcC(b["one_bg2"]), chatUserFg: tcC(b["white"]),
+		chatUserBg:    tcBubble(b, "chat_bubble_bg", "one_bg2"), chatUserFg: tcBubble(b, "chat_bubble_fg", "white"),
 		primaryHex: b["blue"], secondaryHex: b["one_bg2"], destructiveHex: b["red"],
 	}
 }
@@ -295,6 +296,19 @@ func tcLayColors(p *theme.Palette, colors map[string]string) {
 	tcSetInlineCode(&p.InlineCodeFg, colors["inlineCodeFg"])
 }
 
+// tcBubbleKeys are the base30 keys a theme sets the user's messages'
+// bubble and its text with; left out, they are those of the small labels
+// and the text.
+var tcBubbleKeys = []string{"chat_bubble_bg", "chat_bubble_fg"}
+
+// tcBubble is the color of a tcBubbleKeys key, or the one it follows.
+func tcBubble(b map[string]string, key, follows string) ui.Color {
+	if c, ok := tcColor(b[key]); ok {
+		return c
+	}
+	return tcC(b[follows])
+}
+
 // tcInlineCodeKeys are the base30 keys a theme sets inline code's
 // fill and ink with; left out, they follow the text color.
 var tcInlineCodeKeys = []string{"inline_code_bg", "inline_code_fg"}
@@ -326,7 +340,7 @@ func tcSetInlineCode(dst *ui.Color, s string) {
 
 type tcRGB struct{ r, g, b float64 }
 
-var tcHexRe = regexp.MustCompile(`(?i)^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$`)
+var tcHexRe = lazyre.New(`(?i)^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$`)
 
 func tcHexToRGB(hex string) tcRGB {
 	m := tcHexRe.FindStringSubmatch(hex)
@@ -572,6 +586,7 @@ var tcBase30Groups = []tcColorGroup{
 	{"Gray & Text Colors", "Text and border colors", []string{"grey", "grey_fg", "grey_fg2", "light_grey", "line"}, false},
 	{"Primary Colors", "Main accent and theme colors", []string{"red", "baby_pink", "pink", "green", "vibrant_green", "blue", "nord_blue", "cyan", "teal", "yellow", "sun", "orange", "purple", "dark_purple"}, false},
 	{"UI Element Colors", "Specific UI component colors", []string{"pmenu_bg", "folder_bg"}, false},
+	{title: "Chat Bubble", desc: "Your messages in chat; unset follows the theme", keys: tcBubbleKeys, optional: true},
 	{title: "Inline Code", desc: "Inline code in chat; unset follows the text color", keys: tcInlineCodeKeys, optional: true},
 }
 
@@ -584,8 +599,8 @@ var tcBase16Groups = []tcColorGroup{
 // ---- parser.ts ----
 
 var (
-	tcLuaPair = regexp.MustCompile(`(\w+)\s*=\s*["']([^"']+)["']`)
-	tcLuaType = regexp.MustCompile(`(?:M\.)?type\s*=\s*["'](\w+)["']`)
+	tcLuaPair = lazyre.New(`(\w+)\s*=\s*["']([^"']+)["']`)
+	tcLuaType = lazyre.New(`(?:M\.)?type\s*=\s*["'](\w+)["']`)
 )
 
 func tcLuaTable(content, name string) (string, bool) {
@@ -623,9 +638,9 @@ func tcParseLua(content string) (b30, b16 map[string]string, typ string, ok bool
 }
 
 var (
-	tcNameStrip = regexp.MustCompile(`[^a-z0-9\s-]`)
-	tcNameSpace = regexp.MustCompile(`\s+`)
-	tcNameDash  = regexp.MustCompile(`-+`)
+	tcNameStrip = lazyre.New(`[^a-z0-9\s-]`)
+	tcNameSpace = lazyre.New(`\s+`)
+	tcNameDash  = lazyre.New(`-+`)
 )
 
 // tcInternalName is generateInternalName.
