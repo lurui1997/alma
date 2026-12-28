@@ -67,6 +67,15 @@ func (a *App) hdsDialogs(c *ui.Context, p *theme.Palette, sel hdsSel) {
 	a.hdmDialogs(c, p, sel)
 }
 
+// hdsDialogsAlone draws them with the sidebar closed, which else does: ⌘W
+// and the chat's other keys ask there too.
+func (a *App) hdsDialogsAlone(c *ui.Context, p *theme.Palette) {
+	a = a.rcRoot()
+	if pr := &a.hds.closePres; a.hds.pending != nil || pr.was || pr.leaving {
+		a.hdsChatDialogs(c, p, a.hdsSelected())
+	}
+}
+
 // hdsChatDialogs is hdsDialogs but the computers' (hdmDialogs), for the
 // agents in Alma's sidebar (hds_merge.go).
 func (a *App) hdsChatDialogs(c *ui.Context, p *theme.Palette, sel hdsSel) {
@@ -253,6 +262,27 @@ func (a *App) hdsCloseDialog(c *ui.Context, p *theme.Palette, sel hdsSel, pd hds
 			a.hdsClose(sel, pd)
 		}
 	})
+}
+
+// hdsCloseShown is ⌘W on an agent's chat: its tab closes as from its row's
+// menu, asking first unless told not to (X: @OipsAnthony). It reports
+// whether there is such a chat.
+func (a *App) hdsCloseShown() bool {
+	sel, ok := a.convHerdrOpen()
+	if !ok {
+		return false
+	}
+	tab := sel.State.Snapshot.FindTab(sel.Pane.TabID)
+	if tab == nil {
+		return false
+	}
+	pd := hdsPending{kind: "closeTab", tab: *tab, host: sel.Host.ID}
+	if hdsCloseConfirmOn() {
+		a.hdsAsk(&pd)
+	} else {
+		a.hdsClose(sel, pd) // "Don't ask again" (hds_closeskip.go)
+	}
+	return true
 }
 
 // hdsClose closes the tab or workspace pd names. Closing what the main
