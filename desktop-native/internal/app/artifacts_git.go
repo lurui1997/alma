@@ -61,6 +61,7 @@ type artGitState struct {
 	committing bool
 	generating bool
 	commitErr  string
+	unpushed   *artGUnpushed
 	focusMsg   bool
 
 	// GitChangesSection
@@ -246,6 +247,7 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 	st.statusBusy = true
 	st.statusAt = time.Now().Add(artGitPoll)
 	worktree := st.worktree
+	unpushed := st.unpushed
 	a.artGGo(s, func(c *api.Client, ws string) func() {
 		g, err := c.ArtGitStatus(a.ctx, ws, fetch)
 		var rb *api.ArtRebaseStatus
@@ -260,17 +262,28 @@ func (a *App) artGRefresh(s *artState, fetch bool) {
 				}
 				return
 			}
-			st.statusErr = false
-			st.status = g
-			s.git = g
 			if rb != nil {
 				st.rebase = rb
 			}
-			if b := artGStr(g.Branch); b != st.lastBranch {
+			// Both servers answer a git status that failed or timed out with
+			// no branch. What the last one said still holds.
+			if g.IsGitRepo && g.Branch == nil && st.status != nil {
+				return
+			}
+			st.statusErr = false
+			st.status = g
+			s.git = g
+			if b := artGStr(g.Branch); b != "" && b != st.lastBranch {
 				if st.lastBranch != "" {
 					st.histAt = time.Time{}
 				}
+				st.unpushed = nil
 				st.lastBranch = b
+			}
+			// Pushed from somewhere else. A status asked for before the
+			// commit doesn't know of it yet.
+			if st.unpushed == unpushed && artGStr(g.Upstream) != "" && g.Ahead == 0 {
+				st.unpushed = nil
 			}
 		}
 	})
@@ -407,6 +420,9 @@ func (a *App) artGMain(c *ui.Context, p *theme.Palette, s *artState) {
 		in := ui.Column(c).FillWidth().Padding(9.75).Gap(13).MinWidth(0)
 		st.contentY = in.LayoutBounds().Y
 		in.Children(func() {
+			if st.unpushed != nil {
+				a.artGPushNotice(c, p, s)
+			}
 			if canPR && st.wtBranch != "" {
 				a.artGPRSection(c, p, s)
 			}

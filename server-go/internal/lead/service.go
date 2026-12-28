@@ -321,6 +321,7 @@ type childRec struct {
 type leadRec struct {
 	Ref, Title, Goal string
 	Active           bool
+	Held             bool // the user stopped it with everybody in it (hold.go)
 	Created, Updated int64
 	Children         []*childRec
 }
@@ -629,7 +630,7 @@ func parseStore(b []byte, s *Service) bool {
 		if !ok {
 			continue
 		}
-		l := &leadRec{Ref: str(lo.Val("ref")), Title: str(lo.Val("title")), Goal: str(lo.Val("goal")), Active: lo.Val("active") == true,
+		l := &leadRec{Ref: str(lo.Val("ref")), Title: str(lo.Val("title")), Goal: str(lo.Val("goal")), Active: lo.Val("active") == true, Held: lo.Val("held") == true,
 			Created: int64(num(lo.Val("createdAt"))), Updated: int64(num(lo.Val("updatedAt")))}
 		if l.Ref == "" {
 			l.Ref = k
@@ -711,6 +712,9 @@ func (s *Service) storeJSON() *jsonx.Object {
 		o.Set("title", l.Title)
 		o.Set("goal", l.Goal)
 		o.Set("active", l.Active)
+		if l.Held {
+			o.Set("held", true)
+		}
 		o.Set("createdAt", l.Created)
 		o.Set("updatedAt", l.Updated)
 		kids := make([]any, len(l.Children))
@@ -1065,6 +1069,25 @@ func (s *Service) AllAlmaPairs() [][2]string {
 	return out
 }
 
+// HerdrPairs puts the pane of each herdr thread still on a lead's list in out
+// with the lead's pane, both on this computer.
+func (s *Service) HerdrPairs(out map[string]string) {
+	s.lock()
+	defer s.mu.Unlock()
+	for _, k := range s.order {
+		l := s.leads[k]
+		lp := ParseRef(l.Ref)
+		if lp == nil || lp.Kind != "herdr" || lp.ComputerID != "" {
+			continue
+		}
+		for _, c := range l.Children {
+			if cp := ParseRef(c.Ref); !c.Archived && cp != nil && cp.Kind == "herdr" && cp.ComputerID == "" && cp.Pane != lp.Pane {
+				out[cp.Pane] = lp.Pane
+			}
+		}
+	}
+}
+
 // IsAlmaChild reports whether threadID is an Alma child belonging to any Lead
 // recorded in leads.json (excluding self-references).
 func (s *Service) IsAlmaChild(threadID string) bool {
@@ -1333,9 +1356,11 @@ func (s *Service) deliverNotes(ctx context.Context) {
 	for _, ref := range keys {
 		s.lock()
 		text, ok := s.pendingNotes.get(ref)
-		if ok && s.leads[ref] == nil {
+		if l := s.leads[ref]; ok && l == nil {
 			s.pendingNotes.del(ref)
 			ok = false
+		} else if ok && l.Held {
+			ok = false // waits until the user lets it go on
 		}
 		s.mu.Unlock()
 		if !ok {
@@ -1697,7 +1722,11 @@ func (s *Service) Spawn(ctx context.Context, b *jsonx.Object) (*jsonx.Object, er
 	}
 	s.lock()
 	l := s.ensureLead(ctx, leadRef, leadP, "")
+	err = l.refuseHeld(b)
 	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	computer, err := s.findComputer(ctx, b.Val("computer"))
 	if err != nil {
 		return nil, err
@@ -1962,6 +1991,9 @@ func (s *Service) send(ctx context.Context, b *jsonx.Object, asked bool) (*jsonx
 	}
 	s.lock()
 	l, err := s.leadFor(b, "child")
+	if err == nil {
+		err = l.refuseHeld(b)
+	}
 	if err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -2099,6 +2131,35 @@ func (s *Service) send(ctx context.Context, b *jsonx.Object, asked bool) (*jsonx
 	return out, nil
 }
 
+// hasAncestor walks from the proposed child to the proposed lead. Include
+// archived links, as IsChild does. Legacy stores may have aliases, multiple
+// parents or even cycles. Both arguments are canonical refs. s.mu held.
+func (s *Service) hasAncestor(node, target string) bool {
+	children := make(map[string][]*childRec, len(s.leads))
+	for _, l := range s.leads {
+		if ref := canonicalRef(l.Ref); ref != "" {
+			children[ref] = append(children[ref], l.Children...)
+		}
+	}
+	seen := map[string]bool{target: true}
+	queue := []string{target}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, c := range children[cur] {
+			ref := canonicalRef(c.Ref)
+			if ref == node {
+				return true
+			}
+			if ref != "" && !seen[ref] {
+				seen[ref] = true
+				queue = append(queue, ref)
+			}
+		}
+	}
+	return false
+}
+
 // Attach puts a conversation that exists under a lead.
 func (s *Service) Attach(ctx context.Context, b *jsonx.Object) (*jsonx.Object, error) {
 	leadRef, leadP, err := s.ref(b.Val("lead"), "lead")
@@ -2109,20 +2170,29 @@ func (s *Service) Attach(ctx context.Context, b *jsonx.Object) (*jsonx.Object, e
 	if err != nil {
 		return nil, err
 	}
-	if ref == leadRef {
+	leadCanon, childCanon := canonicalRef(leadRef), canonicalRef(ref)
+	if childCanon == leadCanon {
 		return nil, errf(400, "a lead cannot lead itself")
 	}
-	d := s.describeRef(ctx, p)
 	s.lock()
+	if s.hasAncestor(leadCanon, childCanon) {
+		s.mu.Unlock()
+		return nil, errf(400, "a lead cannot attach an ancestor")
+	}
+	s.mu.Unlock()
+	d := s.describeRef(ctx, p)
+	s.refreshOne(ctx, ref, p, nil, false, "")
+	s.lock()
+	defer s.mu.Unlock()
+	// Another attach may have changed the graph during the host calls.
+	if s.hasAncestor(leadCanon, childCanon) {
+		return nil, errf(400, "a lead cannot attach an ancestor")
+	}
 	l := s.ensureLead(ctx, leadRef, leadP, "")
 	var computer *Computer
 	if p.Kind == "herdr" && p.ComputerID != "" {
 		computer = s.computerLabel(p.ComputerID)
 	}
-	s.mu.Unlock()
-	s.refreshOne(ctx, ref, p, nil, false, "")
-	s.lock()
-	defer s.mu.Unlock()
 	state := "idle"
 	if lv := s.live[ref]; lv != nil {
 		state = lv.State

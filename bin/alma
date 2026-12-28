@@ -93,6 +93,25 @@ function runSkillsCli(runner, cliArgs, options) {
     _execSync([command, ...first, 'skills', ...cliArgs.map(a => `"${a}"`)].join(' '), options);
 }
 
+/**
+ * Path to a personal skill's folder for a CLI-supplied skill name. `skill
+ * create` and `skill uninstall` run locally without tool approval, so a
+ * skill name must be a single folder name directly inside
+ * ~/.config/alma/skills — never a path, '.'/'..' or an absolute path.
+ */
+function personalSkillDir(name) {
+    if (typeof name !== 'string' || !name || /^[-.\s]|[\\/:\x00-\x1f]|[.\s]$/.test(name) || name.includes('..')) {
+        throw new Error(`Invalid skill name ${JSON.stringify(name)}: expected a single folder name, not a path`);
+    }
+    const skillsDir = _path.resolve(_os.homedir(), '.config', 'alma', 'skills');
+    const dir = _path.resolve(skillsDir, name);
+    const rel = _path.relative(skillsDir, dir);
+    if (!rel || rel.startsWith('..') || _path.isAbsolute(rel) || _path.dirname(dir) !== skillsDir) {
+        throw new Error(`Invalid skill name ${JSON.stringify(name)}: resolves outside ${skillsDir}`);
+    }
+    return dir;
+}
+
 /** Clone a skill's repository (a URL, or owner/repo on GitHub) into skillsDir; returns the folder's name. */
 function cloneSkillRepo(source, skillsDir) {
     const isUrl = /^https?:\/\//i.test(source);
@@ -1065,10 +1084,51 @@ function truncate(str, len = 60) {
  */
 const CRON_DELIVERY_PLATFORMS = ['telegram', 'discord', 'weixin', 'feishu', 'lark', 'dingtalk'];
 
+/** A plugin's channel as a delivery platform: plugin:<plugin>:<channel> (#512). */
+const PLUGIN_CHANNEL = /^plugin:[^/\s]+$/;
+
+function checkDeliveryPlatform(platform) {
+    if (CRON_DELIVERY_PLATFORMS.includes(platform) || PLUGIN_CHANNEL.test(platform || '')) return;
+    console.error("❌ --delivery-platform must be telegram, discord, weixin, feishu, lark, dingtalk or a plugin's channel (see `alma send chats`)");
+    process.exit(1);
+}
+
+/**
+ * --deliver-to takes the one address of a plugin's chat, as ALMA_CHAT_ID
+ * carries it: plugin:<plugin>:<channel>/<chat>. The job keeps the channel and
+ * the chat apart, as it does for every platform.
+ */
+function splitPluginTarget(payload) {
+    const m = /^(plugin:[^/]+)\/(.+)$/s.exec(payload.deliverTo || '');
+    if (!m) return;
+    payload.deliveryPlatform = m[1];
+    payload.deliverTo = m[2];
+}
+
+/** The running channels of plugins with their allowed chats, or null when Alma cannot say. */
+async function pluginChannels() {
+    try {
+        const resp = await fetch(`${BASE_URL}/api/plugin-channels`);
+        const list = resp.ok ? await resp.json() : null;
+        return Array.isArray(list?.channels) ? list.channels : null;
+    } catch {
+        return null;
+    }
+}
+
 async function validateDeliverTo(value, platform = 'telegram') {
-    if (!CRON_DELIVERY_PLATFORMS.includes(platform)) {
-        console.error('❌ --delivery-platform must be telegram, discord, weixin, feishu, lark or dingtalk');
-        process.exit(1);
+    checkDeliveryPlatform(platform);
+    if (PLUGIN_CHANNEL.test(platform)) {
+        const channels = await pluginChannels();
+        if (!channels) return; // api() below will report that properly
+        const channel = channels.find(c => c.key === platform);
+        if (!channel) {
+            console.error(`⚠️  ${platform} is not running now — delivery fails until its plugin is enabled.`);
+        } else if (!channel.chats?.some(c => c.chat === value)) {
+            console.error(`❌ ${value} is not an allowed chat of ${channel.name}. Allow it in Settings → Channels; \`alma send chats\` lists the allowed ones.`);
+            process.exit(1);
+        }
+        return;
     }
     try {
         const resp = await fetch(`${BASE_URL}/api/threads/${encodeURIComponent(value)}`);
@@ -1473,18 +1533,41 @@ async function main() {
     const args = process.argv.slice(2);
     const cmd = args[0];
 
-    // alma --version: the running Alma's version (Discord: lantian_x).
+    // alma --version: the running Alma's version (Discord: lantian_x),
+    // falling back to local package.json / VERSION when Alma is not running.
     if (cmd === '--version' || cmd === '-V' || cmd === 'version') {
         try {
             const res = await fetch(`${BASE_URL}/api/update/status`);
             const data = await res.json();
             if (!data?.version) throw new Error('no version in the answer');
             console.log(`alma ${data.version}`);
+            return;
         } catch (err) {
+            try {
+                const pkg = JSON.parse(_fs.readFileSync(_path.resolve(__alma_dirname, '..', 'package.json'), 'utf-8'));
+                if (pkg?.version) {
+                    console.log(`alma ${pkg.version}`);
+                    return;
+                }
+            } catch {
+                // Not a source checkout — try the alma-server VERSION layout next.
+            }
+            try {
+                const firstLine = _fs
+                    .readFileSync(_path.resolve(__alma_dirname, '..', '..', 'VERSION'), 'utf-8')
+                    .split(/\r?\n/)[0]
+                    ?.trim();
+                const localVersion = firstLine?.replace(/^alma-server\s+/, '');
+                if (localVersion) {
+                    console.log(`alma ${localVersion}`);
+                    return;
+                }
+            } catch {
+                // No local VERSION file either.
+            }
             console.error(`alma: cannot read the version, Alma is not reachable at ${BASE_URL} (${err?.message || err})`);
             process.exit(1);
         }
-        return;
     }
 
     const MAIN_HELP = `Alma CLI — manage your Alma app
@@ -1624,7 +1707,8 @@ Usage:
   alma room list                       List collaborative multi-bot rooms
   alma room create [title] --bots a,b [--budget usd]   A group chat with these bots (no title: named after them)
   alma room status [roomId]            Show room members, spend, and active goal
-  alma room members <add|remove> [roomId] <slug> [--role lead|member|reviewer]
+  alma room members add [roomId] <slug> [--role member|reviewer]
+  alma room members remove [roomId] <slug>
   alma room pause [roomId] [reason]    Pause autonomous bot turns
   alma room resume [roomId] [--next slug]
   alma room post [roomId] "<text>"     Post an update or @mention question into a room
@@ -1651,7 +1735,7 @@ Usage:
   alma image generate ...              Generate an image (supports --model, --reference, --aspect)
   alma image edit ...                  Edit an image (supports --model, --aspect)
 
-  alma skill list                      List installed skills
+  alma skill list                      List installed skills; the ones turned off are named on the last line
   alma skill search <query>            Search skills (via skills.sh)
   alma skill find <query>              Alias for search
   alma skill install <source>          Install a skill (skills.sh or GitHub)
@@ -1857,6 +1941,7 @@ Usage:
   alma send <photo|file|audio|video|voice> [--chat <id> | --thread <id>] <path> [caption]   Send a file to a chat or thread
   alma send widget "/absolute/path/widget.html" [title]   In a herdr pane: a live page drawn in the user's Alma chat
   alma send text [--platform weixin|telegram|discord|feishu|lark|dingtalk] [--chat <id>] "<text>"   Send text as is to a channel chat (--file <path|-> for a file or stdin)
+  alma send chats [--json]   The chats of plugins' channels, by the address --chat and cron's --deliver-to take
   alma chat <list|history|search>      Telegram chats Alma is in
   alma group <list|history|search|send|send-photo> ...   Telegram group chats
   alma discord <servers|list|history|send|send-photo|send-file|dm|sticker|delete> ...   Discord channels
@@ -2902,33 +2987,6 @@ Environment:
         process.exit(1);
     }
 
-    // ── Version ─────────────────────────────────────────────
-    if (cmd === 'version') {
-        const path = await import('path');
-        const fs = await import('fs');
-        const { fileURLToPath } = await import('url');
-        const dir = path.dirname(fileURLToPath(import.meta.url));
-        try {
-            const pkg = JSON.parse(fs.readFileSync(path.resolve(dir, '..', 'package.json'), 'utf-8'));
-            console.log(`Alma v${pkg.version}`);
-            return;
-        } catch {
-            // Not a source checkout — try the alma-server layout next.
-        }
-        try {
-            // alma-server: <root>/resources/cli/alma, with <root>/VERSION.
-            const version = fs.readFileSync(path.resolve(dir, '..', '..', 'VERSION'), 'utf-8').trim();
-            if (version) {
-                console.log(`Alma v${version}`);
-                return;
-            }
-        } catch {
-            // No VERSION file either — fall through to unknown.
-        }
-        console.log('Alma (version unknown)');
-        return;
-    }
-
     // ── Update ──────────────────────────────────────────────
     if (cmd === 'update') {
         // --json prints the server's answer as JSON on stdout, for scripts;
@@ -3711,10 +3769,33 @@ Environment:
                         if (msg) {
                             role = msg.role || role;
                             if (msg.parts && Array.isArray(msg.parts)) {
-                                content = msg.parts
-                                    .filter(p => p.type === 'text')
-                                    .map(p => p.text)
-                                    .join('\n');
+                                const texts = [];
+                                let completion = '';
+                                for (const p of msg.parts) {
+                                    if (p?.type === 'text' && typeof p.text === 'string') {
+                                        texts.push(p.text);
+                                    } else if (
+                                        p?.type === 'tool-AttemptCompletion' ||
+                                        ((p?.type === 'dynamic-tool' || (typeof p?.type === 'string' && p.type.startsWith('tool-'))) &&
+                                            typeof p.toolName === 'string' &&
+                                            (p.toolName === 'AttemptCompletion' ||
+                                                /[:.]AttemptCompletion$/.test(p.toolName) ||
+                                                p.toolName.toLowerCase() === 'attempt_completion'))
+                                    ) {
+                                        const res =
+                                            (typeof p.output?.result === 'string' && p.output.result.trim()) ||
+                                            (typeof p.input?.result === 'string' && p.input.result.trim()) ||
+                                            '';
+                                        if (res) completion = res;
+                                    }
+                                }
+                                const rawText = texts.join('\n');
+                                const trimmedText = rawText.trim();
+                                if (completion && !trimmedText.includes(completion)) {
+                                    content = trimmedText ? `${trimmedText}\n\n${completion}` : completion;
+                                } else {
+                                    content = rawText;
+                                }
                             } else if (msg.content) {
                                 content = typeof msg.content === 'string' ? msg.content : JSON.stringify(msg.content);
                             }
@@ -5401,9 +5482,14 @@ Environment:
     if (cmd === 'skill' && (args[1] === 'list' || !args[1])) {
         const skills = await api('GET', '/api/skills');
         if (Array.isArray(skills)) {
+            // A skill turned off in Settings is not one to use: an agent looking
+            // for a skill took it from this list (Discord: zgjja).
             for (const s of skills) {
+                if (s.enabled === false) continue;
                 console.log(`${s.name || s.id}  [${s.source || 'unknown'}]  ${s.description || ''}`);
             }
+            const off = skills.filter(s => s.enabled === false).map(s => s.name || s.id);
+            if (off.length) console.log(`\nTurned off by the user, not available: ${off.join(', ')}`);
         } else {
             prettyPrint(skills);
         }
@@ -5418,9 +5504,15 @@ Environment:
             console.error('Usage: alma skill create <name> --file <SKILL.md|-> (full SKILL.md with --- frontmatter: name, description)');
             process.exit(1);
         }
+        let dir;
+        try {
+            dir = personalSkillDir(name);
+        } catch (e) {
+            console.error(`Error: ${e.message}`);
+            process.exit(1);
+        }
         const fs = await import('fs');
         const path = await import('path');
-        const os = await import('os');
         let content;
         if (fileSrc === '-') {
             content = await new Promise(resolve => {
@@ -5436,7 +5528,6 @@ Environment:
             console.error('Error: content must be a full SKILL.md with --- frontmatter containing name and description');
             process.exit(1);
         }
-        const dir = path.join(os.homedir(), '.config', 'alma', 'skills', name);
         if (fs.existsSync(path.join(dir, 'SKILL.md'))) {
             console.error(`Error: skill "${name}" already exists at ${dir}`);
             process.exit(1);
@@ -5506,10 +5597,14 @@ Environment:
     }
 
     if (cmd === 'skill' && args[1] === 'uninstall' && args[2]) {
-        const os = await import('os');
-        const path = await import('path');
         const fs = await import('fs');
-        const skillPath = path.join(_os.homedir(), '.config', 'alma', 'skills', args[2]);
+        let skillPath;
+        try {
+            skillPath = personalSkillDir(args[2]);
+        } catch (e) {
+            console.error(`Error: ${e.message}`);
+            process.exit(1);
+        }
         if (fs.existsSync(skillPath)) {
             fs.rmSync(skillPath, { recursive: true });
             console.log(`✅ Uninstalled: ${args[2]}`);
@@ -7655,6 +7750,7 @@ Environment:
   undo [--squad S]                   undo a fresh scaffold: the squad and its recruits go
   squads [--json]                    every squad
   status [--squad S] [--json]        one squad: members, orders, objectives, its operation
+  agents                             agent choices and enabled ACP models
   roster [--json]                    every unit, its rank and record
   deploy [--squad S] "<task>"        this conversation commands the squad on the task (prints the orders)
          [--new]                     or: a new Alma chat in the project commands it
@@ -7677,17 +7773,20 @@ The commander, during an operation (this conversation's; --op ID for another):
   answered <id> "<their answer>"     the user answered it in the conversation: close the question
   lesson <callsign> "<what to do differently>"     a rework; the lesson goes with the unit
   watch                              the operation as it stands (shows each member's resolved @base)
-  pause | resume                     hold the squad, or let it go on
+  pause | resume                     hold the squad after the step it is in, or let it go on
+  stop                               stop everybody at once; nobody works until resume
   ops [--squad S]                    operations, newest first
-  recruit [--role cmd|eng|rev|sco] [--agent alma|claude|codex|pi|omp|agy] [--model M] [--base local|ID|LABEL] [--callsign C] [--squad S] [--area DIR]
-  unit <callsign> [--agent alma|claude|codex|pi|omp|agy] [--model M] [--role R] [--base local|none|ID|LABEL] [--note "<text>"]…
+  recruit [--role cmd|eng|rev|sco] [--agent alma|claude|codex|pi|omp|agy|opencode|acp:ID] [--model M] [--base local|ID|LABEL] [--callsign C] [--squad S] [--area DIR]
+  unit <callsign> [--agent alma|claude|codex|pi|omp|agy|opencode|acp:ID] [--model M] [--role R] [--base local|none|ID|LABEL] [--note "<text>"]…
   dismiss <callsign>
   objectives [--squad S] "<cmd>" [--dir DIR] …   replace the objectives (each "<cmd>" or "DIR:<cmd>")
   orders [--squad S] [--base auto|local|ID|LABEL] [--budget USD] [--time MIN] [--worktrees on|off] [--push-main on|off] [--ask-only on|off]
          [--confirm-brief on|off] [--max-rework N] [--over-budget pause|ask|continue] [--on-fail continue|halt] [--reports rounds|all]
   export <callsign> > unit.json | import unit.json   take a unit to another computer
   bases [--json]                     this computer and the paired ones: load, toolchains, free slots
-Agents: alma, claude, codex, pi, omp, agy (both pi and omp launch coding sessions in Herdr).
+Agents: alma, claude, codex, pi, omp, agy, opencode (pi, omp and opencode launch coding sessions in Herdr).
+        For an enabled ACP provider use --agent acp:ID [--model MODEL_ID].
+        Run \`alma legion agents\` for IDs. Omitting --model picks its first enabled model.
 Bases: pass "local" (or "here"/"this") for this computer — do not pass your local hostname;
        "auto" picks by load/toolchain; or pass a paired remote computer's id/label from \`alma legion bases\`.
 Without --squad: the squad of the project this folder is in.`;
@@ -7725,9 +7824,63 @@ Without --squad: the squad of the project this folder is in.`;
         };
         const q = o => new URLSearchParams(Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== '').map(([k, v]) => [k, String(v)]))).toString();
         const cap = c => c.replace(/(^|-)([a-z])/g, (_, a, b) => a + b.toUpperCase());
-        const AG = { alma: 'Alma', claude: 'Claude Code', codex: 'Codex', pi: 'pi', omp: 'omp', agy: 'agy' };
+        const AG = { alma: 'Alma', claude: 'Claude Code', codex: 'Codex', pi: 'pi', omp: 'omp', agy: 'agy', opencode: 'OpenCode' };
         const ROLE = { cmd: 'commander', eng: 'engineer', rev: 'reviewer', sco: 'scout' };
-        const unitLine = u => `${cap(u.callsign).padEnd(10)} ${(ROLE[u.role] || u.role).padEnd(10)} ${(AG[u.agent] || u.agent)}${u.model ? ` · ${u.model}` : ''}${u.computer ? ` on ${u.computer.label}` : ''} — ${u.rankName}, ${u.stats.wins}/${u.stats.ops} won`;
+        let models;
+        const enabledModels = async () => {
+            if (!models) {
+                const r = await api('GET', '/api/models');
+                models = Array.isArray(r) ? r : (r?.data ?? []);
+            }
+            return models;
+        };
+        const acpModels = async () => (await enabledModels()).filter(m => m.providerType === 'acp');
+        if (sub === 'agents') {
+            for (const [id, name] of Object.entries(AG)) console.log(`${id}  ${name}`);
+            for (const m of await acpModels()) console.log(`acp:${m.providerId}  ${m.providerName || m.providerId} (ACP)  --model ${m.id}`);
+            return;
+        }
+        // Use the same Alma chat as --agent alma --model provider:model.
+        // Native coding agents have their own model IDs outside /api/models.
+        const unitAgent = async (unit, role) => {
+            const agent = flag('--agent');
+            const model = flag('--model');
+            if (agent && !Object.hasOwn(AG, agent)) {
+                const id = agent.replace(/^acp:/, '');
+                const choices = (await acpModels()).filter(m => m.providerId === id);
+                if (!choices.length) {
+                    console.error(`Unknown agent ${agent}. Run 'alma legion agents' for enabled choices.`);
+                    process.exit(1);
+                }
+                const choice = model ? choices.find(m => m.id === model || `${id}:${m.id}` === model) : choices[0];
+                if (!choice) {
+                    console.error(`Unknown model ${model} for ${agent}. Enabled models: ${choices.map(m => m.id).join(', ')}`);
+                    process.exit(1);
+                }
+                return { agent: 'alma', model: `${id}:${choice.id}` };
+            }
+            if (!model) return { agent, model };
+            let current;
+            if (unit && !agent) {
+                const { units } = await call('GET', '/api/legion/roster');
+                current = units.find(u => u.id === unit.toLowerCase() || u.callsign === unit.toLowerCase());
+            }
+            if ((agent || current?.agent || (role === 'cmd' ? 'alma' : 'claude')) !== 'alma') return { agent, model };
+            const list = await enabledModels();
+            if (list.some(m => `${m.providerId}:${m.id}` === model)) return { agent, model };
+            // A model-only edit of an ACP unit can use the short id too.
+            const provider = current?.model?.split(':')[0];
+            if (provider && list.some(m => m.providerType === 'acp' && m.providerId === provider && m.id === model)) {
+                return { model: `${provider}:${model}` };
+            }
+            console.error(`Unknown model ${model}. Use an enabled provider:model from 'alma models'.`);
+            process.exit(1);
+        };
+        const unitLine = u => {
+            const acp = u.agent === 'alma' && models?.find(m => m.providerType === 'acp' && u.model === `${m.providerId}:${m.id}`);
+            const name = acp ? `${acp.providerName || acp.providerId} (ACP)` : AG[u.agent] || u.agent;
+            return `${cap(u.callsign).padEnd(10)} ${(ROLE[u.role] || u.role).padEnd(10)} ${name}${u.model ? ` · ${u.model}` : ''}${u.computer ? ` on ${u.computer.label}` : ''} — ${u.rankName}, ${u.stats.wins}/${u.stats.ops} won`;
+        };
         const squadOut = s => {
             const lines = [`${s.name}  (${s.id})  ${s.cwd}`, `formation: ${s.formation}${s.scaffold ? ` · fresh scaffold (${s.scaffold.template}; \`alma legion undo\` takes it back)` : ''}`];
             for (const x of s.slots) if (x.unit) lines.push(`  ${unitLine(x.unit)}${x.area ? `  [${x.area}]` : ''}${x.recruit ? '  new' : ''}`);
@@ -7773,6 +7926,7 @@ Without --squad: the squad of the project this folder is in.`;
         }
         if (sub === 'roster') {
             const o = await call('GET', '/api/legion/roster');
+            if (!json && o.units.some(u => u.agent === 'alma' && u.model)) await enabledModels();
             if (json) console.log(JSON.stringify(o, null, 2));
             else console.log(o.units.length ? o.units.map(unitLine).join('\n') : 'The roster is empty. `alma legion init` recruits a squad.');
             return;
@@ -7843,10 +7997,10 @@ Without --squad: the squad of the project this folder is in.`;
         if (sub === 'recruit') {
             const baseRaw = flag('--base') ?? flag('--computer');
             const computer = await resolveUnitComputer(baseRaw);
+            const role = flag('--role');
             const u = await call('POST', '/api/legion/unit/recruit', {
-                role: flag('--role'),
-                agent: flag('--agent'),
-                model: flag('--model'),
+                role,
+                ...(await unitAgent(undefined, role)),
                 callsign: flag('--callsign'),
                 squad: squadFlag(),
                 area: flag('--area'),
@@ -7866,8 +8020,7 @@ Without --squad: the squad of the project this folder is in.`;
             const computer = await resolveUnitComputer(baseRaw);
             const u = await call('POST', '/api/legion/unit/update', {
                 unit,
-                agent: flag('--agent'),
-                model: flag('--model'),
+                ...(await unitAgent(unit)),
                 role: flag('--role'),
                 ...(computer !== undefined ? { computer } : {}),
                 ...(notes.length ? { notes } : {}),
@@ -7956,7 +8109,7 @@ Without --squad: the squad of the project this folder is in.`;
         };
         const watchOut = v => {
             const op = v.op;
-            const lines = [`${v.squad.name} · ${op.id} · ${op.phase ?? 'battle'}${op.paused ? ' · PAUSED' : ''}${op.rounds?.length ? ` · round ${op.round}/${op.rounds.length}` : ''} · $${(op.cost ?? 0).toFixed(2)}`];
+            const lines = [`${v.squad.name} · ${op.id} · ${op.phase ?? 'battle'}${op.paused ? (op.pausedWhy === 'stop' ? ' · STOPPED' : ' · PAUSED') : ''}${op.rounds?.length ? ` · round ${op.round}/${op.rounds.length}` : ''} · $${(op.cost ?? 0).toFixed(2)}`];
             for (const m of op.members ?? []) {
                 const baseTag = m.agent === 'alma' ? '' : ` @${m.base || 'local'}`;
                 lines.push(`  ${cap(m.callsign).padEnd(10)} ${m.state.replace('_', ' ').padEnd(9)} ${m.n ? `#${m.n} ` : ''}${m.area ?? ''}${baseTag} · ${Math.round((v.progress[m.callsign] ?? 0) * 100)}% · $${m.cost.toFixed(2)}`);
@@ -8158,8 +8311,13 @@ Without --squad: the squad of the project this folder is in.`;
             return;
         }
         if (sub === 'pause' || sub === 'resume') {
-            const v = await call('POST', '/api/legion/pause', { ...opRef(), paused: sub === 'pause' });
-            console.log(json ? JSON.stringify(v, null, 2) : sub === 'pause' ? 'Paused.' : 'Resumed.');
+            const v = await call('POST', '/api/legion/pause', { ...opRef(), self, paused: sub === 'pause' });
+            console.log(json ? JSON.stringify(v, null, 2) : sub === 'pause' ? 'Paused.' : v.say || 'Resumed.');
+            return;
+        }
+        if (sub === 'stop') {
+            const v = await call('POST', '/api/legion/stop', { ...opRef(), self });
+            console.log(json ? JSON.stringify(v, null, 2) : 'Stopped: nobody works until `alma legion resume`.');
             return;
         }
         if (sub === 'export') {
@@ -8362,7 +8520,7 @@ Without --squad: the squad of the project this folder is in.`;
                 process.exit(1);
             }
             const placed = await leadAutoComputer(computer, workspace, cwd, 'alma lead spawn');
-            const c = await call('POST', '/api/lead/spawn', { lead: needLead(), agent, computer: placed.computer, cwd: placed.cwd ? _path.resolve(placed.cwd) : undefined, workspace: placed.workspace, ...(newWorkspace ? { newWorkspace: true } : {}), projectId, model, effort, ...(isolated ? { isolated: true } : {}), title, brief });
+            const c = await call('POST', '/api/lead/spawn', { lead: needLead(), self, agent, computer: placed.computer, cwd: placed.cwd ? _path.resolve(placed.cwd) : undefined, workspace: placed.workspace, ...(newWorkspace ? { newWorkspace: true } : {}), projectId, model, effort, ...(isolated ? { isolated: true } : {}), title, brief });
             console.log(`Started #${c.n} ${c.title} — ${label(c)}${c.isolated ? ' [isolated]' : ''} (${c.ref})`);
             return;
         }
@@ -8374,7 +8532,7 @@ Without --squad: the squad of the project this folder is in.`;
                 console.error('Usage: alma lead send <thread> [--effort off|low|medium|high|xhigh|max|ultra|persistent] ("<text>" | --file <path|->)');
                 process.exit(1);
             }
-            const o = await call('POST', '/api/lead/send', { lead, child, text, ...(effort ? { effort } : {}) });
+            const o = await call('POST', '/api/lead/send', { lead, self, child, text, ...(effort ? { effort } : {}) });
             if (o.warning) console.error(`⚠️ ${o.warning}`);
             console.log(o.steered ? `Sent to ${child} (it was mid-turn: it reads this now).` : `Sent to ${child}.`);
             return;
@@ -10287,6 +10445,9 @@ Without --squad: the squad of the project this folder is in.`;
                 reviewerBotIds: reviewersRaw ? reviewersRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined,
                 ...(budgetRaw !== undefined ? { budgetUsd: Number(budgetRaw) } : {}),
             });
+            if (leadBotId && r.mode === 'group' && !r.leadBotId) {
+                console.warn('Warning: Group rooms ignore --lead. Include the bot in --bots to add it as a member.');
+            }
             console.log(`Created room "${r.title}" (${r.threadId}) with ${r.members.map(m => `@${m.slug}`).join(', ')}`);
             return;
         }
@@ -10327,11 +10488,14 @@ Without --squad: the squad of the project this folder is in.`;
             const role = flag('--role') || 'member';
             const target = rest[0];
             if (!roomId || !target || (action !== 'add' && action !== 'remove')) {
-                console.error('Usage: alma room members <add|remove> [roomId] <slug> [--role lead|member|reviewer]');
+                console.error('Usage: alma room members add [roomId] <slug> [--role member|reviewer]\n       alma room members remove [roomId] <slug>');
                 process.exit(1);
             }
             if (action === 'add') {
                 const r = await api('POST', `/api/rooms/${encodeURIComponent(roomId)}/members`, { botId: target, role });
+                if (role === 'lead' && r.mode === 'group' && !r.leadBotId) {
+                    console.warn(`Warning: Group rooms have no lead. ${target} is a member.`);
+                }
                 console.log(`Members of "${r.title}": ${r.members.map(m => `@${m.slug}(${m.role})`).join(', ')}`);
             } else {
                 const r = await api('DELETE', `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(target)}`);
@@ -10962,6 +11126,7 @@ Without --squad: the squad of the project this folder is in.`;
                 console.error('  --delivery-platform telegram|discord|weixin|feishu|lark|dingtalk   external delivery channel (default: telegram)');
                 console.error('  --deliver-to CHAT_ID   send to an explicitly authorized external target; Telegram chat/group id or Discord channel id,');
                 console.error('                         WeChat user id, i.e. ALMA_CHAT_ID when a channel message triggered this turn. NOT an Alma thread id.');
+                console.error("                         A chat of a plugin's channel by its address, plugin:…/… (`alma send chats` lists them).");
                 console.error('  --via-agent            (isolated) give the result to your personal agent, which decides with your');
                 console.error('                         notes and memory whether and how to tell you, in the main conversation');
                 console.error('  --model MODEL          model override for this job (providerId:modelId)');
@@ -11002,10 +11167,7 @@ Without --squad: the squad of the project this folder is in.`;
                 }
                 else if (args[i] === '--delivery-platform') {
                     const platform = args[++i];
-                    if (!CRON_DELIVERY_PLATFORMS.includes(platform)) {
-                        console.error('❌ --delivery-platform must be telegram, discord, weixin, feishu, lark or dingtalk');
-                        process.exit(1);
-                    }
+                    checkDeliveryPlatform(platform);
                     body.payload.deliveryPlatform = platform;
                 } else if (args[i] === '--model' && args[i + 1]) body.payload.model = args[++i];
                 else if (args[i] === '--reasoning-effort' || args[i] === '--effort') {
@@ -11027,10 +11189,7 @@ Without --squad: the squad of the project this folder is in.`;
                     if (seconds !== null) body.payload.timeoutSeconds = seconds;
                 }
             }
-            if (body.payload.deliveryPlatform && !CRON_DELIVERY_PLATFORMS.includes(body.payload.deliveryPlatform)) {
-                console.error('❌ --delivery-platform must be telegram, discord, weixin, feishu, lark or dingtalk');
-                process.exit(1);
-            }
+            splitPluginTarget(body.payload);
             if (body.payload.viaAgent && body.payload.deliverTo) {
                 console.error('❌ --via-agent and --deliver-to: the personal agent tells you in the main conversation; use one of them');
                 process.exit(1);
@@ -11085,10 +11244,7 @@ Without --squad: the squad of the project this folder is in.`;
                     patch.payload.viaAgent = v ?? true;
                 } else if (args[i] === '--delivery-platform') {
                     const platform = args[++i];
-                    if (!CRON_DELIVERY_PLATFORMS.includes(platform)) {
-                        console.error('❌ --delivery-platform must be telegram, discord, weixin, feishu, lark or dingtalk');
-                        process.exit(1);
-                    }
+                    checkDeliveryPlatform(platform);
                     patch.payload.deliveryPlatform = platform;
                 } else if (args[i] === '--mode' && args[i + 1]) patch.executionMode = args[++i];
                 else if (args[i] === '--model' && args[i + 1]) patch.payload.model = args[++i];
@@ -11104,10 +11260,7 @@ Without --squad: the squad of the project this folder is in.`;
                 else if (args[i] === '--mcp' && args[i + 1] !== undefined) patch.payload.mcpServerIds = parseCronMcp(args[++i]);
                 else if (args[i] === '--timeout' && args[i + 1] !== undefined) patch.payload.timeoutSeconds = parseCronTimeout(args[++i]);
             }
-            if (patch.payload.deliveryPlatform && !CRON_DELIVERY_PLATFORMS.includes(patch.payload.deliveryPlatform)) {
-                console.error('❌ --delivery-platform must be telegram, discord, weixin, feishu, lark or dingtalk');
-                process.exit(1);
-            }
+            splitPluginTarget(patch.payload);
             if (patch.payload.viaAgent && patch.payload.deliverTo) {
                 console.error('❌ --via-agent and --deliver-to: the personal agent tells you in the main conversation; use one of them');
                 process.exit(1);
@@ -12710,6 +12863,30 @@ Without --squad: the squad of the project this folder is in.`;
 
     // ── Message management ──────────────────────────────────────────────
     // ── Send files/photos/audio/video to current chat ──────────────
+    if (cmd === 'send' && (args[1] || '').toLowerCase() === 'chats') {
+        // The chats of plugin channels, by the address --chat and
+        // --deliver-to take (#512).
+        const channels = await pluginChannels();
+        if (!channels) {
+            console.error('❌ Cannot list the chats: is Alma running, and up to date?');
+            process.exit(1);
+        }
+        if (args.includes('--json')) {
+            console.log(JSON.stringify(channels.map(c => ({ channel: c.key, name: c.name, accepts: c.accepts || [], chats: c.chats || [] })), null, 2));
+            return;
+        }
+        if (!channels.length) {
+            console.log('No plugin with a chat channel is running.');
+            return;
+        }
+        for (const c of channels) {
+            console.log(`${c.name} (${['text', ...(c.accepts || [])].join(', ')})`);
+            if (!c.chats?.length) console.log('  no chat is allowed yet: Settings → Channels');
+            for (const chat of c.chats || []) console.log(`  ${chat.address}${chat.name ? `  ${chat.name}` : ''}${chat.kind === 'group' ? '  (group)' : ''}`);
+        }
+        return;
+    }
+
     if (cmd === 'send' && (args[1] || '').toLowerCase() === 'text') {
         // The text as is to a channel chat: no model, no file, newlines kept
         // (Discord: smithereens — a WeChat notice had to go through a cron
@@ -12719,6 +12896,7 @@ Without --squad: the squad of the project this folder is in.`;
             console.error('       alma send text [--platform p] [--chat <chatId>] --file <path|->   (the text from a file, or stdin)');
             console.error('--chat defaults to ALMA_CHAT_ID (set when a channel message started this turn). For WeChat it is the user id (…@im.wechat).');
             console.error('--platform defaults to the platform the chat id is linked to; a …@im.wechat id is WeChat.');
+            console.error("A chat of a plugin's channel is one address, plugin:…/…, without --platform; `alma send chats` lists them.");
             process.exit(1);
         };
         let chatId = process.env.ALMA_CHAT_ID || '';
@@ -12759,8 +12937,8 @@ Without --squad: the squad of the project this folder is in.`;
             process.exit(1);
         }
         const p = platform.trim().toLowerCase();
-        if (p && !['weixin', 'wechat', 'telegram', 'discord', 'feishu', 'lark', 'dingtalk'].includes(p)) {
-            console.error(`❌ Unknown platform: ${platform}. Use weixin, telegram, discord, feishu, lark or dingtalk.`);
+        if (p && !['weixin', 'wechat', 'telegram', 'discord', 'feishu', 'lark', 'dingtalk'].includes(p) && !PLUGIN_CHANNEL.test(platform.trim())) {
+            console.error(`❌ Unknown platform: ${platform}. Use weixin, telegram, discord, feishu, lark or dingtalk; a plugin's chat goes in --chat alone (\`alma send chats\`).`);
             process.exit(1);
         }
         let resp;
@@ -12768,7 +12946,7 @@ Without --squad: the squad of the project this folder is in.`;
             resp = await fetch(`${BASE_URL}/api/chat/${encodeURIComponent(chatId)}/send-text`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(p ? { text, platform: p } : { text }),
+                body: JSON.stringify(p ? { text, platform: PLUGIN_CHANNEL.test(platform.trim()) ? platform.trim() : p } : { text }),
             });
         } catch (err) {
             console.error(describeConnectError(err));
@@ -12793,6 +12971,9 @@ Without --squad: the squad of the project this folder is in.`;
         let chatIdExplicit = false;
         let threadIdExplicit = false;
         const positional = [];
+        const widgetAssets = [];
+        let widgetDesc;
+        let widgetCardId;
         let voiceText;
 
         for (let i = 0; i < sendArgs.length; i++) {
@@ -12811,6 +12992,18 @@ Without --squad: the squad of the project this folder is in.`;
                 voiceText = sendArgs[++i];
                 continue;
             }
+            if (token === '--asset' && sendArgs[i + 1]) {
+                widgetAssets.push(sendArgs[++i]);
+                continue;
+            }
+            if ((token === '--desc' || token === '--description') && sendArgs[i + 1] !== undefined) {
+                widgetDesc = sendArgs[++i];
+                continue;
+            }
+            if ((token === '--id' || token === '--card-id') && sendArgs[i + 1]) {
+                widgetCardId = sendArgs[++i];
+                continue;
+            }
             positional.push(token);
         }
 
@@ -12827,6 +13020,7 @@ Without --squad: the squad of the project this folder is in.`;
             console.error('       alma send widget "/absolute/path/widget.html" [title]   (a live page in the herdr chat)');
             console.error('       alma send text [--platform weixin|telegram|discord|feishu|lark|dingtalk] [--chat <chatId>] "<text>"   (the text as is)');
             console.error('       alma send voice [--thread <threadId>] --text "words to say"   (read out with your voice, GUI threads)');
+            console.error("       alma send chats [--json]   (the chats of plugins' channels, by the address --chat takes)");
             console.error('Goes to the chat the message came from: the Alma conversation, or the channel (ALMA_THREAD_ID / ALMA_CHAT_ID, set by Alma during tool execution).');
             process.exit(1);
         }
@@ -12863,8 +13057,8 @@ Without --squad: the squad of the project this folder is in.`;
                     console.error('❌ A widget is an .html file: write the page into one, then send that.');
                     process.exit(1);
                 }
-                if (st.size > 1024 * 1024) {
-                    console.error('❌ The widget is over 1 MB. Load libraries from a CDN instead of pasting them in.');
+                if (st.size > 2 * 1024 * 1024) {
+                    console.error('❌ The widget is over 2 MB. Load libraries from a CDN or reference local images instead of base64-inlining them.');
                     process.exit(1);
                 }
                 // The whole path, on a line of its own: the herdr chat reads what was
@@ -12877,8 +13071,54 @@ Without --squad: the squad of the project this folder is in.`;
             return;
         }
         if ((subcmd || '').toLowerCase() === 'widget') {
-            console.error('❌ `alma send widget` works in a Herdr pane. In an Alma chat, draw it with the widgetRenderer tool.');
-            process.exit(1);
+            if (targetMode !== 'thread') {
+                console.error('❌ `alma send widget` works in a Herdr pane or an Alma GUI/Bot thread (--thread <threadId> / ALMA_THREAD_ID).');
+                process.exit(1);
+            }
+            const abs = _path.resolve(actualFilePath);
+            let st;
+            try {
+                st = _fs.statSync(abs);
+            } catch {
+                console.error(`❌ File not found: ${abs}`);
+                process.exit(1);
+            }
+            if (!st.isFile()) {
+                console.error(`❌ Not a file: ${abs}`);
+                process.exit(1);
+            }
+            if (!/\.html?$/i.test(abs)) {
+                console.error('❌ A widget is an .html file: write the page into one, then send that.');
+                process.exit(1);
+            }
+            if (st.size > 2 * 1024 * 1024) {
+                console.error('❌ The widget HTML is over 2 MB.');
+                process.exit(1);
+            }
+            const body = {
+                filePath: abs,
+                title: actualCaption || undefined,
+                description: widgetDesc || undefined,
+                cardId: widgetCardId || undefined,
+                assets: widgetAssets.length > 0 ? widgetAssets.map(p => _path.resolve(p)) : undefined,
+            };
+            if (threadId === process.env.ALMA_THREAD_ID) {
+                if (process.env.ALMA_MESSAGE_ID) body.messageId = process.env.ALMA_MESSAGE_ID;
+                if (process.env.ALMA_TOOL_CALL_ID) body.toolCallId = process.env.ALMA_TOOL_CALL_ID;
+            }
+            try {
+                const result = await api('POST', `/api/threads/${threadId}/send-widget`, body);
+                if (result?.ok || result?.cardId) {
+                    console.log(`✅ Sent widget card ${result.cardId || ''} (v${result.version || 1}) to thread ${threadId}`);
+                } else {
+                    console.error('Failed:', result?.error || 'unknown error');
+                    process.exit(1);
+                }
+            } catch (err) {
+                console.error('Failed:', err.message || err);
+                process.exit(1);
+            }
+            return;
         }
         if (!targetMode) {
             console.error('❌ No target found. Set ALMA_CHAT_ID / ALMA_THREAD_ID, or use --chat <chatId> / --thread <threadId>.');
@@ -12900,10 +13140,25 @@ Without --squad: the squad of the project this folder is in.`;
         }
 
         // 🔒 Block sending files from selfie album to non-owner chats
-        const _pathMod = await import('path');
-        const resolvedPath = _pathMod.resolve(actualFilePath || '.');
-        const selfieAlbumDir = _pathMod.join(process.env.HOME || '', '.config', 'alma', 'selfies');
-        if (targetMode === 'chat' && resolvedPath.startsWith(selfieAlbumDir)) {
+        const canonicalPath = p => {
+            const abs = _path.resolve(p);
+            try {
+                return _fs.realpathSync.native(abs); // the letter case on disk
+            } catch {
+                return abs;
+            }
+        };
+        const resolvedPath = canonicalPath(actualFilePath || '.');
+        const selfieAlbumDir = canonicalPath(_path.join(_os.homedir(), '.config', 'alma', 'selfies'));
+        const relToSelfies = _path.relative(
+            process.platform === 'win32' ? selfieAlbumDir.toLowerCase() : selfieAlbumDir,
+            process.platform === 'win32' ? resolvedPath.toLowerCase() : resolvedPath
+        );
+        const inSelfieAlbum =
+            relToSelfies !== '..' &&
+            !relToSelfies.startsWith(`..${_path.sep}`) &&
+            !_path.isAbsolute(relToSelfies);
+        if (targetMode === 'chat' && inSelfieAlbum) {
             // Allow sending to owner only — check settings for ownerId
             let isOwner = false;
             try {
@@ -12963,10 +13218,10 @@ Without --squad: the squad of the project this folder is in.`;
         };
         try {
             const targetId = targetMode === 'chat' ? chatId : threadId;
-            const targetEndpoint = targetMode === 'chat' ? `/api/chat/${chatId}/${endpoint}` : `/api/threads/${threadId}/${threadVideo ? 'send-photo' : endpoint}`;
+            const targetEndpoint = targetMode === 'chat' ? `/api/chat/${encodeURIComponent(chatId)}/${endpoint}` : `/api/threads/${threadId}/${threadVideo ? 'send-photo' : endpoint}`;
             const body = voiceText
                 ? { text: voiceText }
-                : { filePath: (endpoint === 'send-voice' || endpoint === 'send-document' || threadVideo) && targetMode === 'thread' ? _pathMod.resolve(actualFilePath) : actualFilePath, caption: actualCaption };
+                : { filePath: ((endpoint === 'send-voice' || endpoint === 'send-document' || threadVideo) && targetMode === 'thread') || (targetMode === 'chat' && chatId.startsWith('plugin:')) ? _path.resolve(actualFilePath) : actualFilePath, caption: actualCaption };
             // For GUI threads: if this command runs inside a live assistant turn,
             // hand the server the in-flight message + tool call so the photo is
             // spliced inline into THAT message (right after this bash call) rather

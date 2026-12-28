@@ -185,6 +185,7 @@ describe('readRecap', () => {
             text: '已随 v0.1.7404 发布。 你可以更新后确认。',
         });
         expect(readRecap('原始需求：修登录测试\n回顾：修好了。')).toEqual({ ask: '修登录测试', text: '修好了。' });
+        expect(readRecap('원래 요청: 로그인 테스트 수정\n요약: 고쳤어요.')).toEqual({ ask: '로그인 테스트 수정', text: '고쳤어요.' });
         expect(readRecap('Ask: fix the login test Recap: Fixed.')).toEqual({ ask: 'fix the login test', text: 'Fixed.' });
         expect(readRecap('Ask: fix the login test\nFixed; nothing is waiting on you.')).toEqual({
             ask: 'fix the login test',
@@ -195,7 +196,7 @@ describe('readRecap', () => {
     it('keeps a recap that came without what was asked for', () => {
         expect(readRecap('Recap: Fixed the test.')).toEqual({ ask: null, text: 'Fixed the test.' });
         expect(readRecap('Fixed the test. Ask me to ship it.')).toEqual({ ask: null, text: 'Fixed the test. Ask me to ship it.' });
-        for (const none of ['', 'none', 'N/A', '(unknown)', '无', '不明确。', '-'])
+        for (const none of ['', 'none', 'N/A', '(unknown)', '无', '不明确。', '없음', '-'])
             expect(readRecap(`Ask: ${none}\nRecap: Fixed.`)).toEqual({ ask: null, text: 'Fixed.' });
         expect(readRecap('Ask: fix the login test')).toBeNull();
         expect(readRecap('')).toBeNull();

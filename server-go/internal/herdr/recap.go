@@ -206,7 +206,7 @@ var (
 	recapSpaces     = lazyre.New(`[` + jsSpace + `]+`)
 	recapTags       = lazyre.New(`(?i)</?[a-z][^>]*>`)
 	recapMarks      = lazyre.New("[*_`#]+")
-	recapLabel      = lazyre.New(`(?i)^[` + jsSpace + `]*(recap|summary|回顾|总结|概要|振り返り)[` + jsSpace + `]*[:：][` + jsSpace + `]*`)
+	recapLabel      = lazyre.New(`(?i)^[` + jsSpace + `]*(recap|summary|回顾|总结|概要|振り返り|요약)[` + jsSpace + `]*[:：][` + jsSpace + `]*`)
 )
 
 // recapSplitsSurrogate reports whether a UTF-16 boundary falls inside a code point.
@@ -380,9 +380,9 @@ func RecapOpening(head []*herdrtranscript.Item) string {
 var (
 	recapAskMarks   = lazyre.New("[*`#]+")
 	recapOneLiner   = lazyre.New(`([^\n])[ \t]+(Recap[ \t]*[:：])`)
-	recapAskLabel   = lazyre.New(`(?i)^[` + jsSpace + `]*(?:(?:original )?(?:ask|request)|(?:原始)?(?:需求|请求)|(?:元の)?依頼|(?:исходный )?запрос)[` + jsSpace + `]*[:：][` + jsSpace + `]*`)
-	recapTextLabel  = lazyre.New(`(?i)^[` + jsSpace + `]*(?:recap|summary|回顾|总结|概要|振り返り|сводка)[` + jsSpace + `]*[:：][` + jsSpace + `]*`)
-	recapNoAskWords = lazyre.New(`(?i)^[` + jsSpace + `("'（]*(?:none|n/?a|unknown|unclear|not (?:stated|specified|clear)|无|没有|未知|不明|不明确|なし|нет|-+|—+)[` + jsSpace + `)"'）.。]*$`)
+	recapAskLabel   = lazyre.New(`(?i)^[` + jsSpace + `]*(?:(?:original )?(?:ask|request)|(?:原始)?(?:需求|请求)|(?:元の)?依頼|(?:исходный )?запрос|(?:(?:원래|최초) )?요청)[` + jsSpace + `]*[:：][` + jsSpace + `]*`)
+	recapTextLabel  = lazyre.New(`(?i)^[` + jsSpace + `]*(?:recap|summary|回顾|总结|概要|振り返り|сводка|요약)[` + jsSpace + `]*[:：][` + jsSpace + `]*`)
+	recapNoAskWords = lazyre.New(`(?i)^[` + jsSpace + `("'（]*(?:none|n/?a|unknown|unclear|not (?:stated|specified|clear)|无|没有|未知|不明|不明确|なし|нет|없음|-+|—+)[` + jsSpace + `)"'）.。]*$`)
 )
 
 // ReadRecap is readRecap: a model's answer taken apart, what was asked for

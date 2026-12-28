@@ -239,10 +239,10 @@ Use only what the conversation says; never invent progress, files or results. Re
 Plain text: no markdown, no lists, no heading, nothing before or after the two lines.
 Keep the labels "Ask:" and "Recap:" as they are; write everything after them in the language the user writes in.`;
 
-const ASK_LABEL = /^\s*(?:(?:original )?(?:ask|request)|(?:原始)?(?:需求|请求)|(?:元の)?依頼|(?:исходный )?запрос)\s*[:：]\s*/i;
-const RECAP_LABEL = /^\s*(?:recap|summary|回顾|总结|概要|振り返り|сводка)\s*[:：]\s*/i;
+const ASK_LABEL = /^\s*(?:(?:original )?(?:ask|request)|(?:原始)?(?:需求|请求)|(?:元の)?依頼|(?:исходный )?запрос|(?:(?:원래|최초) )?요청)\s*[:：]\s*/i;
+const RECAP_LABEL = /^\s*(?:recap|summary|回顾|总结|概要|振り返り|сводка|요약)\s*[:：]\s*/i;
 /** What a model writes for "there is none". */
-const NO_ASK = /^[\s("'（]*(?:none|n\/?a|unknown|unclear|not (?:stated|specified|clear)|无|没有|未知|不明|不明确|なし|нет|-+|—+)[\s)"'）.。]*$/i;
+const NO_ASK = /^[\s("'（]*(?:none|n\/?a|unknown|unclear|not (?:stated|specified|clear)|无|没有|未知|不明|不明确|なし|нет|없음|-+|—+)[\s)"'）.。]*$/i;
 
 /** A model's answer taken apart: what was asked for, and the recap. Null without a recap. */
 export function readRecap(raw: string | null | undefined): { ask: string | null; text: string } | null {
@@ -281,7 +281,7 @@ export function cleanRecap(raw: string | null | undefined): string | null {
     const t = raw
         .replace(/<\/?[a-z][^>]*>/gi, ' ')
         .replace(/[*_`#]+/g, '')
-        .replace(/^\s*(recap|summary|回顾|总结|概要|振り返り)\s*[:：]\s*/i, '')
+        .replace(/^\s*(recap|summary|回顾|总结|概要|振り返り|요약)\s*[:：]\s*/i, '')
         .replace(/\s+/g, ' ')
         .trim();
     if (!t) return null;
