@@ -235,13 +235,8 @@ func (s *settingsWindow) resetPath(path string) {
 		switch path {
 		case "general.autoStart":
 			setAutoStart(truthy(d))
-		case "general.hideDockIcon":
-			setDockVisible(!truthy(d))
-			dockWindowsChanged() // dock_follow.go
-		case "general.dockIconWithWindows":
-			dockWindowsChanged()
-		case "general.hideTrayIcon":
-			setTrayVisible(!truthy(d))
+		case "general.hideDockIcon", "general.dockIconWithWindows", "general.hideTrayIcon":
+			iconsChanged(s) // dock_follow.go
 		case "general.trayIconStyle":
 			setTrayIconStyle(trayIconStyleOriginal)
 		}

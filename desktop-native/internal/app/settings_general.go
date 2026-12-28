@@ -431,13 +431,8 @@ func (s *settingsWindow) flip(path string) {
 	switch path {
 	case "general.autoStart":
 		setAutoStart(v)
-	case "general.hideDockIcon":
-		setDockVisible(!v)
-		dockWindowsChanged() // dock_follow.go
-	case "general.dockIconWithWindows":
-		dockWindowsChanged()
-	case "general.hideTrayIcon":
-		setTrayVisible(!v)
+	case "general.hideDockIcon", "general.dockIconWithWindows", "general.hideTrayIcon":
+		iconsChanged(s) // dock_follow.go
 	}
 }
 
