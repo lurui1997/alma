@@ -11,13 +11,12 @@
  * Why this exists (the bug it fixes): Alma previously resolved an ACP command
  * (e.g. `claude-code-acp`) purely via `which -a`. When the binary was not
  * globally installed, resolution failed and the whole provider was unusable
- * (`[ACP] Could not resolve 'claude-code-acp' via which`). Mirroring Lody, we
+ * (`[ACP] Could not resolve 'claude-code-acp' via which`). We
  * now fall back to `npx -y <package>` so the agent is fetched on demand, and we
  * augment PATH / login-shell dirs so `npx`, `node` and the agent bin resolve
  * even under the stripped environment a GUI Electron app inherits.
  *
- * Design mirrors Lody's `resolveBuiltinACPSetting` / `resolveACPProcessLaunch`
- * (see postmortem/reverse-engineering notes), adapted to Alma:
+ * How it resolves:
  *   - Alma's "installed" agents are GLOBAL npm installs whose bin lands on PATH,
  *     so the on-PATH check (`which`/`where`) is the local-install detection.
  *   - The npx fallback uses an isolated cache dir (`~/.alma/npm-cache`) so a
@@ -394,6 +393,26 @@ export function isAgyCommand(command: string | null | undefined): boolean {
 export function isDshCommand(command: string | null | undefined): boolean {
     const base = (command ?? '').split(/[\\/]/).pop()?.replace(/\.(cmd|exe|ps1)$/i, '') ?? '';
     return base === 'dsh';
+}
+
+/**
+ * Whether `command` invokes `pi-acp`, whose model ids are `provider/model` with
+ * case-sensitive provider ids (GitHub: alma#162).
+ */
+export function isPiCommand(command: string | null | undefined): boolean {
+    const base = (command ?? '').split(/[\\/]/).pop()?.replace(/\.(cmd|exe|ps1)$/i, '') ?? '';
+    return base === 'pi-acp';
+}
+
+/**
+ * The model id an agent run by `command` is asked for: a display name used as an id
+ * ("Opus (latest)") is cut to its first word, lowercased. The agents whose option values
+ * look like that themselves keep theirs: agy lists display names (Discord: 思维怪怪),
+ * `dsh` JSON tuples `["provider","model"]` (X: @CNSA0422), `pi-acp` case-sensitive ids.
+ */
+export function acpAgentModelId(command: string | null | undefined, modelId: string): string {
+    if (isAgyCommand(command) || isDshCommand(command) || isPiCommand(command) || modelId.startsWith('[')) return modelId;
+    return modelId.includes('(') || /^[A-Z]/.test(modelId) ? modelId.split(/[\s(]/)[0].toLowerCase() : modelId;
 }
 
 /** Isolated npm cache for `npx`-launched ACP agents (separate from the user's global cache). */

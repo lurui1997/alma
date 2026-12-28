@@ -21,13 +21,13 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/yetone/alma/server-go/internal/jsonx"
+	"github.com/yetone/alma/server-go/internal/lazyre"
 )
 
 // WokenCarryMS is how long a woken chat may show what it showed asleep (Carry).
@@ -36,7 +36,7 @@ const WokenCarryMS = 60_000
 // agentOnlyTitle is a terminal title that names only the agent, the shell or
 // a path (desktop herdr genericTitle).
 // (A JS `.` is [^\n\r\x{2028}\x{2029}].)
-var agentOnlyTitle = regexp.MustCompile(`(?i)^(claude( code)?|codex|pi|omp|agy|antigravity|opencode|amp|devin|grok|π( - [^\n\r\x{2028}\x{2029}]*)?|zsh|bash|fish|sh|pwsh|powershell|cmd|~[^\n\r\x{2028}\x{2029}]*|/[^\n\r\x{2028}\x{2029}]*|[a-z]:\\[^\n\r\x{2028}\x{2029}]*|[^\n\r\x{2028}\x{2029}]*\.exe( [^\n\r\x{2028}\x{2029}]*)?)$`)
+var agentOnlyTitle = lazyre.New(`(?i)^(claude( code)?|codex|pi|omp|agy|antigravity|opencode|amp|devin|hermes|grok|π( - [^\n\r\x{2028}\x{2029}]*)?|zsh|bash|fish|sh|pwsh|powershell|cmd|~[^\n\r\x{2028}\x{2029}]*|/[^\n\r\x{2028}\x{2029}]*|[a-z]:\\[^\n\r\x{2028}\x{2029}]*|[^\n\r\x{2028}\x{2029}]*\.exe( [^\n\r\x{2028}\x{2029}]*)?)$`)
 
 // jsFold keeps Go's (?i) to JS's /i (no u flag), which never folds a
 // non-ASCII letter to an ASCII one: ſ and the Kelvin sign match no letter.
@@ -657,6 +657,11 @@ type SleepPolicy struct {
 	PerSweep int
 	// LastActive: ok false when unknown.
 	LastActive func(p *jsonx.Object) (ms float64, ok bool)
+	// UsedWithin is whether what is cheap to look at already shows a pane
+	// in use less than idle ms ago, so LastActive (which reads the
+	// session's folder and every subagent's file in it) can't make it
+	// older than that. Nil: always LastActive.
+	UsedWithin func(p *jsonx.Object, idle float64) bool
 	// Keep: panes that stay awake (someone has them open, a task follows
 	// them, another computer's).
 	Keep func(p *jsonx.Object) bool
@@ -709,6 +714,9 @@ func PickSleepable(snapshot any, policy SleepPolicy) []Sleepable {
 				continue
 			}
 			idle = ms
+		}
+		if policy.UsedWithin != nil && policy.UsedWithin(p, idle) {
+			continue
 		}
 		last, ok := policy.LastActive(p)
 		if !ok || policy.Now-last < idle {
@@ -892,7 +900,9 @@ func ParseSleepPs(out string) []SleepProc {
 // helperProc: helpers an agent keeps for its whole run, which say nothing
 // about work, nor does what they start. Codex's code-mode host and ChatGPT's
 // computer-use node start when first needed and stay, idle, until it quits.
-var helperProc = regexp.MustCompile(`(?i)\bmcp\b|mcp[-_]server|[-_]mcp\b|language[-_]server|\blsp\b|caffeinate|statusline|code-mode-host|cua_node`)
+// So does the git file watcher Claude Code runs under itself, one for each
+// repository: 13 of 20 idle Claude chats never slept for it alone.
+var helperProc = lazyre.New(`(?i)\bmcp\b|mcp[-_]server|[-_]mcp\b|language[-_]server|\blsp\b|caffeinate|statusline|code-mode-host|cua_node|fsmonitor--daemon run`)
 
 // workerProc: workers an agent starts as it needs them and keeps (omp's
 // eval kernels, its shell, its daemon). /__omp_worker_(?!subagent)|ipykernel/
