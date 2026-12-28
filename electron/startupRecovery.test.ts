@@ -6,6 +6,7 @@ import {
     resumeSubagentsVisibly,
     shouldResumeAfterRestart,
     startRecoveryTurn,
+    recoveryHolds,
 } from './startupRecovery';
 const now = Date.UTC(2026, 9, 27, 12);
 const min = 60 * 1000;
@@ -41,6 +42,15 @@ describe('shouldResumeAfterRestart', () => {
         const lastMessage = { role: 'assistant', parts: [cutTool] };
         expect(shouldResumeAfterRestart({ wasGenerating: false, updatedAtMs: now - 10 * min, nowMs: now, lastMessage })).toBe(true);
         expect(shouldResumeAfterRestart({ wasGenerating: false, updatedAtMs: now - 40 * min, nowMs: now, lastMessage })).toBe(false);
+    });
+
+    it("leaves a bot room's lane to the room, however it was cut off", () => {
+        for (const lastMessage of [{ role: 'user', parts: [] }, { role: 'assistant', parts: [cutTool] }]) {
+            for (const wasGenerating of [true, false]) {
+                const args = { wasGenerating, updatedAtMs: now - min, nowMs: now, lastMessage };
+                expect(shouldResumeAfterRestart({ ...args, botLane: true })).toBe(false);
+            }
+        }
     });
 
     it('leaves finished turns and long-dead generations alone', () => {
@@ -133,6 +143,15 @@ describe('startRecoveryTurn', () => {
         await new Promise(r => setTimeout(r, 0));
         expect(err).toHaveBeenCalled();
         err.mockRestore();
+    });
+});
+
+describe('recoveryHolds', () => {
+    it('counts a started turn before the thread reads as busy', () => {
+        expect(recoveryHolds('started', false)).toBe(true);
+        expect(recoveryHolds('busy', true)).toBe(true); // the user's own turn got there first
+        expect(recoveryHolds('no-model', false)).toBe(false);
+        expect(recoveryHolds(undefined, false)).toBe(false); // it failed before a turn
     });
 });
 

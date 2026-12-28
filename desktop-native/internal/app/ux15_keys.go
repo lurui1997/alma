@@ -123,8 +123,12 @@ func (a *App) ux15Shortcuts(c *ui.Context) {
 	if !a.pal.open && a.palKey(c, "workspacePicker") {
 		a.ux17ToggleWorkspace()
 	}
-	if !a.pal.open && a.current != "" && a.palKey(c, "settleThread") {
-		a.ux17Settle() // ux17_settle.go
+	if !a.pal.open && a.palKey(c, "settleThread") {
+		if a.current != "" {
+			a.ux17Settle() // ux17_settle.go
+		} else {
+			a.hdsSettleOpen() // hds_done.go
+		}
 	}
 	if !a.pal.open && a.palKey(c, "archiveConversation") {
 		a.convArchiveKey() // ux_convkeys.go
@@ -167,8 +171,8 @@ func (a *App) ux15Shortcuts(c *ui.Context) {
 	if !a.pal.open && a.current != "" && a.palKey(c, "runAction") {
 		a.ux35RunLast() // ux35_actions.go
 	}
-	if !a.pal.open && a.current != "" && a.palKey(c, "sideChat") {
-		a.ux34Toggle(a.current) // ux34_side_chat.go
+	if parent := a.ux34Parent(); !a.pal.open && parent != "" && a.palKey(c, "sideChat") {
+		a.ux34Toggle(parent) // ux34_side_chat.go
 	}
 	if !a.pal.open && a.current != "" && a.palKey(c, "regenerateTitle") {
 		a.ux23RegenTitle(a.current) // ux23_title.go

@@ -8,7 +8,6 @@ package app
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -18,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/yetone/alma/desktop-native/internal/i18n"
+	"github.com/yetone/alma/desktop-native/internal/lazyre"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
@@ -81,6 +81,7 @@ var (
 )
 
 func (a *App) apS() *apState {
+	a = a.artHost() // a side chat's own App shares its page's panel
 	apStatesMu.Lock()
 	defer apStatesMu.Unlock()
 	s := apStates[a]
@@ -541,7 +542,7 @@ func apTip(c *ui.Context, p *theme.Palette, anchor ui.Element, label string) {
 	})
 }
 
-var apFileSafe = regexp.MustCompile(`[^a-zA-Z0-9]`)
+var apFileSafe = lazyre.New(`[^a-zA-Z0-9]`)
 
 // apDownload is handleDownload: a save dialog for title.ext.
 func (a *App) apDownload(art *apArtifact) {

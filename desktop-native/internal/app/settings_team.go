@@ -3,9 +3,6 @@ package app
 import (
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +12,7 @@ import (
 
 	"github.com/yetone/alma/desktop-native/internal/api"
 	"github.com/yetone/alma/desktop-native/internal/i18n"
+	"github.com/yetone/alma/desktop-native/internal/lazyre"
 	"github.com/yetone/alma/desktop-native/internal/theme"
 )
 
@@ -29,8 +27,8 @@ func init() {
 }
 
 var (
-	teamInviteLinkRE = regexp.MustCompile(`^https?://\S+#\S+$`)
-	teamGravatarRE   = regexp.MustCompile(`^[a-f0-9]{64}$`)
+	teamInviteLinkRE = lazyre.New(`^https?://\S+#\S+$`)
+	teamGravatarRE   = lazyre.New(`^[a-f0-9]{64}$`)
 	teamTints        = []ui.Color{ui.Hex("#be9790"), ui.Hex("#b29f80"), ui.Hex("#92aa8d"), ui.Hex("#7eacae"), ui.Hex("#91a3c1"), ui.Hex("#b098b5")}
 	teamOnline       = ui.Hex("#87ad8e") // oklch(0.72 0.17 150)
 )
@@ -548,15 +546,9 @@ func (a *App) teamFetchGravatar(st *teamState, hash string, px int) {
 	st.gvFetch[hash] = true
 	go func() {
 		var img ui.ImageSource
-		resp, err := http.Get(fmt.Sprintf("https://gravatar.com/avatar/%s?s=%d&d=404", hash, px))
-		if err == nil {
-			if resp.StatusCode == 200 {
-				if b, err := io.ReadAll(resp.Body); err == nil {
-					img, _ = ui.DecodeImage(b)
-					releaseBitmapPixels(img)
-				}
-			}
-			resp.Body.Close()
+		if b := avatarBytes(gravatarURL(hash, px), avatarTimeout); b != nil {
+			img, _ = ui.DecodeImage(b)
+			releaseBitmapPixels(img)
 		}
 		a.update(func() {
 			if img != nil {

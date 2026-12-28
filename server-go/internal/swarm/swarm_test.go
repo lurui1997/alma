@@ -22,7 +22,7 @@ import (
 )
 
 type fakePane struct {
-	id, tab, ws, agent, status, cwd string
+	id, tab, ws, agent, status, cwd, blocked string
 }
 
 type fakeCall struct {
@@ -44,7 +44,7 @@ func (f *fakeHerdr) Panes() map[string]*Pane {
 	defer f.mu.Unlock()
 	out := map[string]*Pane{}
 	for _, p := range f.panes {
-		x := &Pane{PaneID: p.id, TabID: p.tab, WorkspaceID: p.ws, AgentStatus: p.status}
+		x := &Pane{PaneID: p.id, TabID: p.tab, WorkspaceID: p.ws, AgentStatus: p.status, BlockedKind: p.blocked}
 		if p.agent != "" {
 			a := p.agent
 			x.Agent = &a
@@ -491,6 +491,28 @@ func TestKillSharedTabClosesPane(t *testing.T) {
 	}
 	if len(r.herdr.calls) != 1 || r.herdr.calls[0].method != "pane.close" || !reflect.DeepEqual(r.herdr.paneIDs(), []string{"w1:p1"}) {
 		t.Fatal(r.herdr.calls, r.herdr.paneIDs())
+	}
+}
+
+// Workers names each worker's pane with its coordinator's, until it is killed.
+func TestWorkers(t *testing.T) {
+	r := newRig(t)
+	r.add("pane", "w1:p1", "name", "parser", "brief", "b")
+	r.herdr.mu.Lock()
+	worker := r.herdr.panes[1].id
+	r.herdr.mu.Unlock()
+	got := map[string]string{}
+	r.svc.Workers(got)
+	if want := map[string]string{worker: "w1:p1"}; !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	if _, err := r.svc.Kill(obj("pane", "w1:p1", "name", "parser")); err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]string{}
+	r.svc.Workers(got)
+	if len(got) != 0 {
+		t.Fatal(got)
 	}
 }
 
