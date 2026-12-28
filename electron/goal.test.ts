@@ -7,6 +7,8 @@
  * isn't. Every ambiguous case below therefore resolves to "not met".
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
     applyDecision,
@@ -14,6 +16,7 @@ import {
     createGoal,
     decideAfterTurn,
     evalRetryDelayMs,
+    goalMessageText,
     isGoalActive,
     isGoalRunning,
     MAX_CONDITION_LENGTH,
@@ -167,6 +170,17 @@ describe('applyDecision', () => {
 });
 
 describe('buildTranscript', () => {
+    // A long turn is one message with all its tool calls; dropping it whole left the evaluator nothing to judge.
+    it('keeps the end of a newest message that alone passes the budget', () => {
+        const out = buildTranscript([
+            { role: 'user', text: 'go' },
+            { role: 'assistant', text: `${'x'.repeat(13_000)} exit code 0` },
+        ]);
+        expect(out.startsWith('[earlier turns omitted]\n\nassistant: …xxx')).toBe(true);
+        expect(out.endsWith(' exit code 0')).toBe(true);
+        expect(out.length).toBeLessThan(12_100);
+    });
+
     it('keeps the tail, where the evidence is', () => {
         const msgs = Array.from({ length: 40 }, (_, i) => ({ role: 'assistant', text: `line ${i}` }));
         const out = buildTranscript(msgs, 120);
@@ -183,6 +197,15 @@ describe('buildTranscript', () => {
         expect(out).not.toContain('omitted');
         expect(out).toContain('user: hi');
     });
+});
+
+describe('goalMessageText', () => {
+    const cases = JSON.parse(fs.readFileSync(path.join(__dirname, '../server-go/internal/threadshttp/testdata/goal_transcript_cases.json'), 'utf8')) as Array<{
+        name: string;
+        parts: unknown[];
+        want: string;
+    }>;
+    for (const c of cases) it(c.name, () => expect(goalMessageText(c.parts)).toBe(c.want));
 });
 
 describe('pausing', () => {

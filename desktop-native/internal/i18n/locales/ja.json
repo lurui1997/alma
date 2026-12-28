@@ -249,6 +249,8 @@
         "configDescription": "AIプロバイダーアクセス情報を設定します。すべてのデータはローカルに安全に保存されます。"
     },
     "chat": {
+        "noModel": "利用できるモデルがありません",
+        "openSettings": "設定を開く",
         "goalStrip": {
             "goalActive": "進行中の目標",
             "goalPaused": "一時停止中の目標",
@@ -380,6 +382,7 @@
             "cancelQuote": "引用を外す",
             "notePlaceholder": "この部分への返信…"
         },
+        "responseInterrupted": "応答が中断されました。上の内容は不完全な可能性があります。続けるにはメッセージを送信してください。",
         "workedFor": "作業時間 {{duration}}",
         "backgroundAgentsRunning": "バックグラウンドで {{count}} 個のエージェントが実行中 · 完了後に自動で続行",
         "title": "チャット",
@@ -1319,6 +1322,7 @@
             "herdrNewWorkspaces": "選んだ方が動いていないときは、もう一方を使います"
         },
         "language": "言語",
+        "languageSystem": "システムに従う",
         "theme": "テーマ",
         "save": "保存",
         "cancel": "キャンセル",
@@ -1799,7 +1803,22 @@
         },
         "channels": {
             "title": "チャンネル",
-            "showInChatList": "チャンネルの会話をチャット一覧に表示"
+            "showInChatList": "チャンネルの会話をチャット一覧に表示",
+            "plugin": {
+                "off": "接続しているプラグインが動作していません",
+                "empty": "このアカウントにメッセージを送ると、チャットがここに表示され、許可できます",
+                "waiting": "許可待ち",
+                "private": "個人チャット",
+                "group": "グループ",
+                "mine": "これは自分",
+                "mineHint": "ボットはここで自分のメモリとワークスペースを使います。他の人とのチャットではオフのままにしてください",
+                "allow": "許可",
+                "onMention": "メンションされたら返信",
+                "always": "すべてのメッセージに返信",
+                "tools": "ここでボットにツールの使用を許可",
+                "toolsHint": "オンにすると、このチャットに書き込む人は誰でも、このコンピューターでコマンドの実行やファイルの読み取りをさせられます",
+                "noBot": "このボットは削除されました。別のボットを選んでください"
+            }
         },
         "providers": {
             "title": "プロバイダー",
@@ -2634,7 +2653,7 @@
             },
             "settleThread": {
                 "label": "完了にして次へ",
-                "description": "開いているスレッドを完了にして次を開きます。完了済みのスレッドでもう一度押すと元に戻します"
+                "description": "開いている会話（エージェントのチャットも）を完了にして次を開きます。完了済みの会話でもう一度押すと元に戻します"
             },
             "archiveConversation": {
                 "label": "会話をアーカイブ",
@@ -3012,6 +3031,7 @@
             "deliverAlma": "結果はタスクの会話に残ります。",
             "chatId": "チャット ID",
             "noChats": "まだチャットがありません。ボットに一度メッセージを送るか、チャット ID を入力してください。",
+            "noPluginChats": "許可されたチャットがまだありません。設定 → チャンネル で許可してください。",
             "weixin": "WeChat",
             "saved": "保存しました",
             "new": "新規タスク",
@@ -4019,6 +4039,19 @@
         "git": {
             "title": "Git",
             "commitMessageLanguage": "コミットメッセージの言語",
+            "defaultRemote": "Git のデフォルトリモート",
+            "defaultRemoteDesc": "空欄の場合や指定したリモートがない場合は、Alma が自動で選びます。",
+            "defaultBaseBranch": "デフォルトのベースブランチ",
+            "defaultBaseBranchDesc": "プロジェクトの設定が優先されます。現在チェックアウトしている状態を使うには HEAD と入力します。",
+            "branchPrefix": "ブランチ名の接頭辞",
+            "branchPrefixDesc": "Alma が自動生成するブランチ名にのみ付けます。",
+            "pushAfterCommit": "コミット後に自動プッシュ",
+            "pushAfterCommitDesc": "デスクトップ版または Web 版の Git パネルでコミットすると、現在のブランチを自動でプッシュします。強制プッシュはしません。",
+            "commitInstructions": "コミットメッセージの生成指示",
+            "commitInstructionsDesc": "AI がコミットメッセージを生成するときの追加指示です。4,000 文字まで入力できます。",
+            "instructionsTooLong": "未保存です。指示を 4,000 文字以内にしてください。",
+            "invalidName": "未保存です。100 バイト以内の有効な Git 名を入力してください。",
+            "invalidPrefix": "未保存です。ブランチ名に使える接頭辞を 99 バイト以内で入力してください。",
             "poweredByAlma": "Powered by Alma バッジ",
             "poweredByAlmaDesc": "Alma が書く PR の説明、Issue、ドキュメントの末尾に小さなバッジを付けます",
             "leadFixCI": "CI の失敗はスレッドに直させる",
@@ -4199,6 +4232,7 @@
             },
             "channels": "チャネル",
             "channelsHint": "ここにあるチャットは Alma でのこのボットとの会話の続きになります。どこでも同じコンテキストです。",
+            "pluginChatsHint": "プラグインのチャットでは、このボットとの会話が別に続きます。",
             "unbind": "解除",
             "noChannels": "まだチャットがありません。先に Telegram、Discord、Feishu、WeChat でボットにメッセージを送ってください。",
             "bindById": "チャット ID で追加…",
@@ -4248,7 +4282,10 @@
             "connect": "接続",
             "moreProviders": "その他のプロバイダー",
             "failed": "接続できませんでした: {{error}}",
-            "noModels": "このプロバイダーで利用できるモデルが見つかりませんでした。"
+            "noModels": "このプロバイダーで利用できるモデルが見つかりませんでした。",
+            "noEnabledTitle": "有効なモデルがありません",
+            "noEnabledBody": "チャットを始めるには、設定で少なくとも 1 つのモデルを有効にしてください。",
+            "enableModels": "設定でモデルを有効にする"
         },
         "heroTitle": "今日は何から始めますか？",
         "heroSubtitle": "思いつき、書きかけ、貼り付け — あとはAlmaにお任せください。",
@@ -5195,6 +5232,7 @@
             "saving": "保存中…"
         },
         "autoWorktreeBaseBranch": "ベースブランチ",
+        "autoWorktreeBaseBranchDescription": "ブランチ名または HEAD（現在のチェックアウト）を入力します。空欄の場合は「高度」のベースブランチを使い、未設定なら Alma が選びます。",
         "refresh": "更新"
     },
     "github": {
@@ -5278,6 +5316,8 @@
     },
     "commandPalette": {
         "openBeside": "横に分割して開く",
+        "on": "オン",
+        "off": "オフ",
         "removeRecent": "履歴から削除",
         "placeholder": "スレッド、ファイル、設定、アクションを検索...",
         "searching": "検索中...",
@@ -5751,6 +5791,9 @@
         "tabTools": "ツール",
         "moreTabs": "その他のタブ",
         "preparingWorkspace": "ワークスペースを準備中…",
+        "noWorkspaceTitle": "ワークスペースがありません",
+        "noWorkspaceDetail": "このチャットはフォルダーに接続されていません。フォルダーを選ぶと、ファイルの閲覧、変更の確認、ターミナルが使えます。",
+        "noWorkspaceAction": "フォルダーを選択…",
         "selectFileToPreview": "プレビューするファイルを選択",
         "writing": "書き込み中...",
         "noFilesYet": "まだファイルがありません。AI がここにファイルを作成します。",
@@ -5805,6 +5848,11 @@
         "insertions": "{{n}} 行追加(+)",
         "deletions": "{{n}} 行削除(-)",
         "failedCreateCommit": "コミットの作成に失敗",
+        "commitPushFailed": "ローカルにコミットしましたが、プッシュに失敗しました。",
+        "commitNotPushed": "ローカルにコミットしました。Git リモートを追加してからプッシュしてください。",
+        "commitBranchChanged": "ローカルにコミットしました。プッシュする前にブランチを確認してください。",
+        "commitReadFailed": "ローカルにコミットしましたが、読み取れませんでした。プッシュする前に Git の履歴を確認してください。",
+        "retryPush": "プッシュを再試行",
         "failedGenerateCommitMessage": "コミットメッセージの生成に失敗",
         "commitMessagePlaceholder": "コミットメッセージ...",
         "generateCommitMessage": "AI でコミットメッセージを生成",
@@ -6782,12 +6830,24 @@
             "oldCore": "{{name}} の Herdr Core は古すぎます。Alma がアップデートできます。",
             "installAdd": "インストールして追加",
             "updateAdd": "アップデートして追加",
-            "unreachable": "{{name}} に接続できません：{{error}}。「ssh {{name}}」がパスワードなしでログインできるか確認してください。",
+            "unreachable": "{{name}} に接続できません：{{error}}。ターミナルで「ssh {{name}}」がつながるか確認してください。",
             "alreadyAdded": "そのコンピュータはすでに追加されています。",
             "nameTaken": "同じ名前のコンピュータがすでにあります。",
             "badName": "名前に使えるのは英字 a–z、数字、- _ . です。",
             "noCore": "SSH を使うには、このコンピュータで Herdr Core が動作している必要があります。",
-            "installFailed": "{{name}} に Herdr Core をインストールできませんでした：{{error}}"
+            "installFailed": "{{name}} に Herdr Core をインストールできませんでした：{{error}}",
+            "password": "パスワード",
+            "passwordOnce": "このコンピュータの SSH 鍵を {{name}} に置くために一度だけ使います。Alma は保存しません。",
+            "newKey": "{{name}} への初めての接続です。相手の鍵：",
+            "signInAdd": "ログインして追加",
+            "trustAdd": "信頼して追加",
+            "wrongPassword": "{{name}} はこのパスワードを受け付けませんでした。",
+            "keysOnly": "{{name}} は SSH 鍵でのログインだけを受け付けます。このコンピュータの SSH 鍵を置いてから、もう一度追加してください。",
+            "needsCode": "{{name}} はパスワード以外の認証も求めています。このコンピュータの SSH 鍵を置いてから、もう一度追加してください。",
+            "keyChanged": "{{name}} の鍵が、このコンピュータの覚えているものと違います。再セットアップした場合は ~/.ssh/known_hosts から古い鍵を消して、もう一度追加してください。",
+            "keyLocked": "このコンピュータの SSH 鍵にはパスフレーズがあります。ssh-agent に追加してから、もう一度お試しください。",
+            "keyFailed": "このコンピュータの SSH 鍵を {{name}} に置けませんでした：{{error}}",
+            "keyRefused": "このコンピュータの SSH 鍵は {{name}} に置かれましたが、まだログインできません。相手の SSH 設定を確認してください。"
         },
         "manage": {
             "title": "コンピュータ",
@@ -6880,7 +6940,7 @@
             "showAll": "すべて表示",
             "allRead": "すべて既読です",
             "workingSection": "作業中",
-            "settled": "完了",
+            "settled": "対応済み",
             "newWorkspaceOn": "{{name}} に新しいワークスペースを作成",
             "groupByWorkspace": "ワークスペースでまとめる",
             "groupByStatus": "状態でまとめる",
@@ -7003,17 +7063,19 @@
             "title": "ワークツリー",
             "on": "新しいチャットごとに専用のワークツリーを使う",
             "base": "ベースブランチ",
-            "basePlaceholder": "デフォルトブランチ",
+            "basePlaceholder": "自動",
             "failed": "ワークツリーの設定を変更できませんでした: {{error}}",
             "hint": "ワークツリー",
             "creating": "ワークツリーを作成中…",
             "fromBase": "{{base}} から",
             "fromDefault": "デフォルトブランチから",
+            "fromSetting": "ベースブランチから",
             "createFailed": "ワークツリーを作成できませんでした",
             "retry": "再試行",
             "without": "ワークツリーなしで開く",
             "ready": "新しいワークツリーチャット",
             "readyDefault": "最初のメッセージを送信すると、デフォルトブランチから新しいワークツリーが作成されます。",
+            "readySetting": "最初のメッセージを送信すると、ベースブランチから新しいワークツリーが作成されます。",
             "readyBase": "最初のメッセージを送信すると、{{base}} から新しいワークツリーが作成されます。",
             "opening": "チャットを開いています…",
             "startingAgent": "{{name}} を起動中…",
@@ -7173,8 +7235,8 @@
             "tooOld": "ここでエージェントを使うには、そのコンピュータの Alma をアップデートしてください。",
             "offline": "herdr が起動していません",
             "offlineDetail": "そのコンピュータで herdr を起動すると、エージェントがここに表示されます。",
-            "noWorkspaces": "ワークスペースがありません",
-            "noWorkspacesDetail": "作成すると、フォルダでエージェントを実行できます。"
+            "noWorkspaces": "ワークスペースがまだありません",
+            "noWorkspacesDetail": "まずフォルダのワークスペースを作成してから、その中でエージェントを起動します。"
         },
         "status": {
             "blocked": "入力待ち",
@@ -7218,7 +7280,7 @@
             "nothingWorking": "作業中のエージェントはありません",
             "nothingWorkingDetail": "ターンを実行中のエージェントがここに表示されます。",
             "noAgents": "エージェントはまだありません",
-            "noAgentsDetail": "サイドバー上部の新規ボタンから始めましょう。"
+            "noAgentsDetail": "サイドバー上部の新規ボタンから、ワークスペース内でエージェントを起動します。"
         },
         "remoteBrowser": {
             "title": "リモートブラウザ",
@@ -7274,6 +7336,9 @@
             "forceQuit": "強制終了 (⌥⌘Esc)",
             "lockScreen": "画面をロック (⌃⌘Q)",
             "stats": "統計を表示",
+            "privacy": "プライバシー画面",
+            "privacyLifted": "パソコン側でオフにされました",
+            "privacyFailed": "このパソコンではプライバシー画面をオンにできませんでした",
             "openInBrowser": "ブラウザで開く",
             "substitutes": "⌥Tab で ⌘Tab、⌃⌘Space で ⌘Space を送信",
             "offline": "未接続",
@@ -7374,6 +7439,7 @@
             "sessionShared": "同じフォルダにある別の {{name}} タブ（{{panes}}）もこのセッション（{{thread}}）を開始した可能性があるため、Alma はどのペインのものかを推測しません。このペインでメッセージを送るか、もう一方のタブを閉じると、応答したセッションを Alma が認識します。",
             "sessionNotStarted": "このペインを開いてから、このフォルダで新しい {{name}} セッションはまだ始まっていません。",
             "sessionUnknownAgent": "このペインの {{name}} セッションをまだ特定できません。",
+            "sessionNotSaved": "この {{name}} は --no-session で起動されていて会話を保存しないため、ここには表示できません。画面表示を使ってください。",
             "sessionPane": "ペイン {{pane}}",
             "sessionLookedIn": "検索した場所：{{dirs}}",
             "commandOnTerminal": "ターミナルに表示されました",
@@ -7383,6 +7449,7 @@
             "unsupportedAgent": "{{name}} のチャットをここで読むには、コンピュータの Alma をアップデートしてください。それまでは画面表示を使ってください。",
             "queued_other": "{{count}} 件待機中",
             "sendQueuedNow": "今すぐ送信",
+            "queuedTaken": "エージェントはすでにこのメッセージを受け取ったため、変更できません。",
             "sentWhileWorking": "作業中に送信",
             "quote": "引用",
             "recap": "振り返り",
@@ -7600,6 +7667,13 @@
             "backToList": "リストに戻す",
             "moved": "あとでに移動 · {{when}}",
             "changeFailed": "あとでを更新できませんでした: {{error}}"
+        },
+        "done": {
+            "menu": "完了にする",
+            "section": "完了",
+            "back": "リストに戻しました",
+            "busy": "このチャットはまだ終わっていません",
+            "changeFailed": "完了を更新できませんでした: {{error}}"
         },
         "widget": {
             "thisComputer": "このコンピュータ",
@@ -8014,7 +8088,8 @@
             "last": "前回の作戦",
             "mvp": "MVP {{name}}",
             "retreat": "撤退",
-            "paused": "一時停止中"
+            "paused": "一時停止中",
+            "stopped": "停止中"
         },
         "role": {
             "cmd": "指揮官",
@@ -8088,7 +8163,27 @@
             "pick": "選ぶ",
             "title": "{{name}} が{{rank}}に昇進",
             "desc": "能力を一つ選ぶと、以後の作戦で毎回使います。",
-            "skip": "スキップ"
+            "skip": "スキップ",
+            "text": {
+                "tests-first": "提出前に担当範囲のテストを実行し、通った数を報告する。",
+                "small-diffs": "コミットは一つの目的に絞り、ついでの変更をしない。",
+                "read-neighbours": "変更する前に、呼び出しているインターフェースを読む。",
+                "ask-with-options": "行き詰まったら止まらず、選択肢を二つ添えて一度だけ聞く。",
+                "steps": "作業を一つずつ確認できる手順に分ける。",
+                "notes": "何をなぜ変えたかを三行で残す。",
+                "migrations": "スキーマを変えるたびにマイグレーションを付ける。",
+                "run-all": "変わったものだけでなく、すべての目標を自分で実行する。",
+                "one-list": "問題は一つずつではなく、一つの一覧にまとめて差し戻す。",
+                "diff-first": "何かを実行する前に差分をすべて読む。",
+                "edge-cases": "変更した経路ごとに、空・巨大・Unicode の入力を確認する。",
+                "map-tests": "範囲ごとのテストコマンドと所要時間を一覧にする。",
+                "hot-files": "複数のメンバーが触るファイルを挙げる。",
+                "entry-points": "フォルダーではなく、エントリーポイントから地図を作る。",
+                "contracts-first": "誰かが作り始める前に、共有インターフェースを第1ラウンドで固める。",
+                "fewer-asks": "ユーザーへの質問を一度にまとめる。",
+                "budget-check": "ラウンドごとに費用を確認し、超える前に計画を削る。",
+                "parallel": "互いに依存しないメンバーを同時に始める。"
+            }
         },
         "busyShort": "作戦中",
         "unit": {
@@ -8170,6 +8265,9 @@
             "ignore": "放置"
         },
         "pause": "全隊一時停止",
+        "pauseTip": "それぞれ今の作業を終えてから待機します。",
+        "stop": "全隊停止",
+        "stopTip": "全員の作業をすぐに終わらせます。「再開」を押すまで誰も動きません。",
         "resume": "再開",
         "ask": {
             "title": "確認",
@@ -8195,6 +8293,7 @@
             "reinforce": "{{name}} を増援",
             "withdraw": "撤収",
             "paused": "全隊一時停止",
+            "stopped": "全隊停止",
             "resumed": "全隊再開",
             "failed": "結果：{{of}} 件中 {{n}} 件の目標が失敗",
             "debrief": "結果発表"
@@ -8284,15 +8383,18 @@
         "room": {
             "roleLead": "リード",
             "roleReviewer": "監査",
-            "addMember": "+ メンバー",
-            "done": "完了",
+            "members": "メンバー",
+            "addToRoom": "ルームに追加",
+            "removeMember": "{{name}} を外す",
+            "modelOwn": "{{model}} · このボットの設定",
+            "modelRoom": "{{model}} · ルームのモデル",
+            "modelDefault": "{{model}} · デフォルトモデル",
             "resume": "再開",
             "pause": "一時停止",
             "pausedByUser": "ユーザーにより一時停止",
             "pausedReason": "一時停止：{{reason}}",
             "hideGoal": "目標を隠す",
-            "showGoal": "目標を表示",
-            "manageMembers": "メンバー管理："
+            "showGoal": "目標を表示"
         },
         "goal": {
             "title": "目標：{{title}}",

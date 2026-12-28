@@ -24,9 +24,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import me.yetone.alma.R
+import me.yetone.alma.chat.FieldSelection
 import me.yetone.alma.design.Ambient
 import me.yetone.alma.design.LocalReduceMotion
 import me.yetone.alma.design.ambientFrame
+import me.yetone.alma.design.onScreen
+import me.yetone.alma.design.rememberOnScreen
 import me.yetone.alma.support.Defaults
 import me.yetone.alma.support.JsonValue
 import me.yetone.alma.support.PairingScoped
@@ -257,7 +260,7 @@ data class AgentRestart(
 
     companion object {
         fun message(code: String?, detail: String?, name: String): String = when (code) {
-            "quit_timeout" -> "$name wouldn't quit, even when it was killed."
+            "quit_timeout" -> "Timed out waiting for $name to exit. Check the terminal before retrying."
             "start_failed" -> "$name quit but didn't open again" + (detail?.let { ": $it" } ?: ".")
             "no_agent_session" -> "$name has no session to open again yet."
             "unsupported_agent" -> "$name can't be restarted from the phone."
@@ -279,6 +282,20 @@ internal class ComposerAttachment(
     var thumbnail by mutableStateOf(thumbnail)
     var name by mutableStateOf(name)
     var path by mutableStateOf<String?>(null)
+    /** A picture back from a message sent before (AgentQueueEdit.kt): only its
+     *  path is known here, and the tile gets it. */
+    var fetches by mutableStateOf(false)
+
+    companion object {
+        /** A file that went out with a message and is back with it. */
+        fun sent(path: String): ComposerAttachment {
+            val name = path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+            return ComposerAttachment(null, name).apply {
+                this.path = path
+                fetches = name.substringAfterLast('.', "").lowercase() in HerdrMedia.extensions
+            }
+        }
+    }
 }
 
 /** What's typed and attached in an agent's composer but not sent, per pane,
@@ -330,6 +347,13 @@ internal object AgentComposerDrafts {
         runCatching { PairingScoped.set(PairingScoped.AGENT_DRAFTS, pairingId, if (all.isEmpty()) null else JsonValue.wrap(all).text) }
     }
 
+    private val blanks = HashMap<String, FieldSelection>()
+
+    /** The blank selected in a saved draft, for the composer that loads it next. */
+    fun giveBlank(pairingId: String?, pane: String, blank: FieldSelection) { blanks[keptKey(pairingId, pane)] = blank }
+
+    fun takeBlank(pairingId: String?, pane: String): FieldSelection? = blanks.remove(keptKey(pairingId, pane))
+
     /** An upload that ends after the composer has gone lands in the kept draft.
      *  Attachments are shared objects, so a path set on one shows in both;
      *  only a dropped one needs taking out here. */
@@ -362,11 +386,13 @@ fun AlmaBusy(side: Dp = 24.dp, modifier: Modifier = Modifier) {
     val sheet = remember { AlmaBusySheet.get(res) }
     val still = me.yetone.alma.design.plainEffects
     var frame by remember { mutableIntStateOf(0) }
+    val shown = rememberOnScreen()
     LaunchedEffect(still) {
         if (still) { frame = 0; return@LaunchedEffect }
         // Eight a second, woken for each one (a frame callback every vsync
         // kept the app up at the display's rate for an 8 fps sprite).
         while (true) {
+            shown.onScreen()
             ambientFrame(Ambient.Move) { frame = ((System.currentTimeMillis() / 125) % 32).toInt() }
             kotlinx.coroutines.delay(125 - System.currentTimeMillis() % 125)
         }

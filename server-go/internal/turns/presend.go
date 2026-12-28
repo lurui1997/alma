@@ -475,6 +475,9 @@ func presendOriginalTokens(orig float64, rows []any) float64 {
 			f, _ := usage.Val(k).(float64)
 			return f
 		}
+		if ct := num("contextTokens"); ct > 0 {
+			return math.Max(orig, ct)
+		}
 		return math.Max(orig, computeTotalContextTokens(num("inputTokens"), num("outputTokens"), num("cachedInputTokens")))
 	}
 	return orig
@@ -625,11 +628,11 @@ func (t *turn) presendGenerating(ctx context.Context, model string) error {
 	if t.isAborted() {
 		return nil // the stop wrote the thread idle (see presend)
 	}
-	// A backup model (fallback.go) answers this turn only: the thread keeps
-	// the model it was given, and its next turn tries that one first.
-	backup := t.backupModel() != ""
+	// A backup model (fallback.go) or a stand-in answers this turn only: the
+	// thread keeps the model it was given, and its next turn tries that first.
+	once := t.backupModel() != "" || t.p.GoEntered != nil && t.p.GoEntered.StandIn
 	set, args := "model = ?, ", []any{model, jsISO(time.Now()), threadID}
-	if backup {
+	if once {
 		set, args = "", args[1:]
 	}
 	if _, err := t.r.DB().ExecContext(ctx, `UPDATE chat_threads SET is_generating = 1, `+set+`updated_at = ? WHERE id = ?`, args...); err != nil {
@@ -639,7 +642,7 @@ func (t *turn) presendGenerating(ctx context.Context, model string) error {
 	ev.Set("id", threadID)
 	ev.Set("isGenerating", true)
 	ev.Set("model", model)
-	if backup {
+	if once {
 		ev.Set("ephemeralModel", true)
 	}
 	if err := t.r.Threads.Broadcast(ctx, "thread_generating", broadcastData(ev), nil); err != nil {

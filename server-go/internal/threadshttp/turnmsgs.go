@@ -61,6 +61,10 @@ type TurnMessagesResult struct {
 	// them at the turn_prompt frame (turnRefsGoBody's input): before
 	// noticesForModel, which prepareTurn runs after the frame.
 	Prompt []*jsonx.Object
+	// RawPrompt is Prompt before ephemeralContext / QuickChat screen snippet
+	// injection, matching Node's turn.analysisMessages for pre-turn tool,
+	// memory, and skill analysis.
+	RawPrompt []*jsonx.Object
 }
 
 // ErrTurnMessagesNode wraps why a turn's messages stay Node's.
@@ -135,6 +139,9 @@ func TurnMessages(ctx context.Context, db *sql.DB, threadID string, in TurnHisto
 		}
 		msgs = projectBotPerspective(msgs, rowMeta, in.PerspectiveBotID, in.OwnerName, in.TagUserSpeaker)
 	}
+	// Snapshot before ephemeralContext / QuickChat injection so pre-turn
+	// tool/memory/skill analysis sees the user's actual message.
+	rawPrompt := append([]*jsonx.Object(nil), msgs...)
 	if in.Ephemeral != "" {
 		if in.PerspectiveBotID != "" {
 			// A bot's room turn: the room's context is the turn's own trailing
@@ -167,7 +174,7 @@ func TurnMessages(ctx context.Context, db *sql.DB, threadID string, in TurnHisto
 	if err != nil {
 		return nil, err
 	}
-	return &TurnMessagesResult{Messages: out, Thread: t, Prompt: msgs}, nil
+	return &TurnMessagesResult{Messages: out, Thread: t, Prompt: msgs, RawPrompt: rawPrompt}, nil
 }
 
 func isSettledOrRunningToolPart(part any) bool {
@@ -296,7 +303,7 @@ func uiMessage(m *effMsg) (*jsonx.Object, error) {
 		o.Set("parts", m.parts)
 	}
 	o.Set("metadata", meta)
-	if m.role == "user" {
+	if m.role == "user" || m.cleared {
 		o.Set("parts", m.parts)
 	}
 	// Another row's parts: message.parts as it was (undefined stays out).

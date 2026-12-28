@@ -17,6 +17,8 @@ struct AgentComposerField: UIViewRepresentable {
     /// The agent this field writes to: it takes the keyboard over from the
     /// page its chat was started on (ChatHandOver).
     var paneID: String? = nil
+    /// Selected once `text` is the text it is for.
+    var selection: FieldSelection? = nil
     /// Return on a hardware keyboard; Shift-Return still breaks the line.
     var onReturn: (() -> Void)? = nil
     /// Esc on a hardware keyboard; true when it was used.
@@ -102,14 +104,18 @@ struct AgentComposerField: UIViewRepresentable {
         private var lastBoundText: String
         private var boundTextChanged = false
         private var typedText: TypedText?
+        private let selector: FieldSelector
+        private weak var view: PastingTextView?
 
         init(parent: AgentComposerField) {
             self.parent = parent
             focusRequest = parent.focusRequest
             lastBoundText = parent.text
+            selector = FieldSelector(parent.selection)
         }
 
         func attach(_ view: PastingTextView) {
+            self.view = view
             typedText = TypedText(
                 binding: { [weak self] in self?.parent.$text },
                 shown: { [weak view] in view?.text },
@@ -124,6 +130,8 @@ struct AgentComposerField: UIViewRepresentable {
                     view.updatePlaceholder()
                     view.invalidateIntrinsicContentSize()
                     view.marks.refresh()
+                    view.selectHandedBlank()
+                    selector.apply(parent.selection, to: view)
                 })
         }
 
@@ -131,6 +139,8 @@ struct AgentComposerField: UIViewRepresentable {
             boundTextChanged = text != lastBoundText
             lastBoundText = text
             typedText?.update(text)
+            // The text may be in the field already, with nothing to write.
+            if let view { selector.apply(parent.selection, to: view) }
         }
 
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -147,6 +157,8 @@ struct AgentComposerField: UIViewRepresentable {
         }
 
         func textViewDidChange(_ view: UITextView) {
+            self.view?.handedBlank = nil
+            selector.drop(parent.selection)
             typedText?.type(view.text ?? "")
             (view as? PastingTextView)?.updatePlaceholder()
             (view as? PastingTextView)?.marks.refresh()
@@ -192,9 +204,23 @@ final class PastingTextView: UITextView, UITextPasteDelegate {
 
     private var acceptsImages: Bool { onPastePayloads != nil || onPasteImages != nil }
 
+    fileprivate var handedBlank: FieldSelection?
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, let paneID, ComposerFocus.take(paneID) { becomeFirstResponder() }
+        guard window != nil, let paneID, let focus = ComposerFocus.take(paneID) else { return }
+        becomeFirstResponder()
+        handedBlank = focus.blank
+        selectHandedBlank()
+    }
+
+    // The draft can arrive after the field takes the keyboard.
+    fileprivate func selectHandedBlank() {
+        guard let blank = handedBlank, !text.isEmpty else { return }
+        handedBlank = nil
+        guard text == blank.text, NSMaxRange(blank.range) <= textStorage.length else { return }
+        selectedRange = blank.range
+        scrollRangeToVisible(blank.range)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
