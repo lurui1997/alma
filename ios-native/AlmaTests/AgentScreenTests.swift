@@ -1377,6 +1377,17 @@ final class AgyScreenTests: XCTestCase {
         XCTAssertEqual(q.question, "Question 1/1: Do you prefer red or blue?")
         XCTAssertEqual(q.options.map(\.label), ["Red", "Blue", "Write-in..."])
         XCTAssertEqual(q.cursor, 0)
+        XCTAssertEqual(q.options.indices.map(q.isFreeText), [false, false, true])
+        XCTAssertEqual(q.options.map(\.isWriteIn), [false, false, true])
+        XCTAssertFalse(q.options[2].writeInIsOpen)
+        // Opened, the row says something else and still takes the words.
+        let open = try XCTUnwrap(PendingPrompt.parse(question
+            .replacingOccurrences(of: "> 1. Red", with: "  1. Red")
+            .replacingOccurrences(of: "  3. Write-in...", with: "> 3. Write-in reply...")))
+        XCTAssertEqual(open.cursor, 2)
+        XCTAssertTrue(open.isFreeText(2))
+        XCTAssertTrue(open.options[2].writeInIsOpen)
+        XCTAssertTrue(open.options[2].hasNoWordsYet)
         XCTAssertFalse(PendingPrompt.inputBoxShows(approval))
         XCTAssertFalse(PendingPrompt.inputBoxShows(question))
     }
