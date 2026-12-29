@@ -542,6 +542,15 @@ struct PendingPrompt: Equatable, Sendable {
         /// between them (agy's approval panel, `agyApprovalOptions`).
         var keys: [[String]]? = nil
         var id: String { number }
+
+        /// agy's own row for the user's words. Claude Code's "Type
+        /// something" takes them as soon as the cursor is on it; here Enter
+        /// opens a field first, and until then letters are dropped and a
+        /// digit picks a row.
+        var isWriteIn: Bool { label == "Write-in..." || label == "Write-in…" || writeInIsOpen }
+        var writeInIsOpen: Bool { label.hasPrefix(PendingPrompt.writeInOpen) }
+        /// A row for the user's words that still shows its hint.
+        var hasNoWordsYet: Bool { label.hasPrefix("Type something") || isWriteIn }
     }
 
     /// What the question is about, from the panel above it: the tool, what
@@ -659,12 +668,17 @@ struct PendingPrompt: Equatable, Sendable {
     /// Rows from the cursor down to `row`, negative when above.
     func steps(to row: Int) -> Int? { cursor.map { row - $0 } }
 
+    /// What agy's write-in field says while it is empty: the row is
+    /// "Write-in..." until Enter, or its number, opens the field.
+    static let writeInOpen = "Write-in reply"
+
     /// Whether the option takes the user's own words: Claude Code's "Type
     /// something" row, which in a multiple-choice question shows what was
-    /// typed in place of its label, so there it is the last box.
+    /// typed in place of its label, so there it is the last box; and agy's
+    /// "Write-in...".
     func isFreeText(_ i: Int) -> Bool {
         let option = options[i]
-        if option.label.hasPrefix("Type something") { return true }
+        if option.hasNoWordsYet { return true }
         return submit != nil && option.checked != nil && i == options.lastIndex { $0.checked != nil }
     }
 
@@ -1915,7 +1929,7 @@ struct AgentScreenMenu: View {
                     .disabled(size <= TerminalTextSize.range.lowerBound)
                 Button {} label: { Text("\(Int(size.rounded())) pt") }
                     .disabled(true)
-                    .accessibilityLabel(String(localized: "Text Size"))
+                    .accessibilityLabel(String(localized: "Text size"))
                     .accessibilityValue("\(Int(size.rounded())) pt")
                 Button { step(1) } label: { Label("Larger Text", systemImage: "textformat.size.larger") }
                     .disabled(size >= TerminalTextSize.range.upperBound)
