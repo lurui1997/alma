@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { inputBoxShows, parsePrompt } from './prompt';
+import { inputBoxShows, isFreeText, parsePrompt } from './prompt';
 
 // Real agy screens, shared with every client (see its README).
 const AGY = path.join(__dirname, '..', '..', '..', 'desktop-native', 'internal', 'herdr', 'testdata', 'agy-screens');
@@ -31,6 +31,7 @@ describe('a numbered list the agent wrote is no question', () => {
         expect(question?.question).toBe('Question 1/1: Do you prefer red or blue?');
         expect(question?.options.map(o => o.label)).toEqual(['Red', 'Blue', 'Write-in...']);
         expect(question?.cursor).toBe(0);
+        expect([0, 1, 2].map(i => isFreeText(question!, i))).toEqual([false, false, true]);
         for (const name of ['approval.txt', 'question.txt']) expect(inputBoxShows(agy(name)), name).toBe(false);
     });
 
