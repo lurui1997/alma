@@ -48,10 +48,20 @@ export function stepsTo(p: PendingPrompt, row: number): number | null {
     return p.cursor === null ? null : row - p.cursor;
 }
 
-/** Whether the option takes the user's own words: Claude Code's "Type something" row. */
+/** What agy's write-in field says while it is empty: the row is "Write-in..." until Enter, or its number, opens the field. */
+export const WRITE_IN_OPEN = 'Write-in reply';
+
+/**
+ * agy's own row for the user's words. Claude Code's "Type something" takes
+ * them as soon as the cursor is on it; here Enter opens a field first, and
+ * until then letters are dropped and a digit picks a row.
+ */
+export const isWriteIn = (label: string): boolean => label === 'Write-in...' || label === 'Write-in…' || label.startsWith(WRITE_IN_OPEN);
+
+/** Whether the option takes the user's own words: Claude Code's "Type something" row, agy's "Write-in...". */
 export function isFreeText(p: PendingPrompt, i: number): boolean {
     const option = p.options[i];
-    if (option.label.startsWith('Type something')) return true;
+    if (option.label.startsWith('Type something') || isWriteIn(option.label)) return true;
     if (!p.submit || option.checked === null) return false;
     let last = -1;
     p.options.forEach((o, k) => o.checked !== null && (last = k));

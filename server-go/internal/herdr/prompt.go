@@ -209,9 +209,20 @@ func stepsTo(p *pendingPrompt, row int) (int, bool) {
 	return row - *p.cursor, true
 }
 
+// writeInOpen is what agy's write-in field says while it is empty: the row
+// is "Write-in..." until Enter, or its number, opens the field.
+const writeInOpen = "Write-in reply"
+
+// isWriteIn: agy's own row for the user's words. Claude Code's "Type
+// something" takes them as soon as the cursor is on it; here Enter opens a
+// field first, and until then letters are dropped and a digit picks a row.
+func isWriteIn(label string) bool {
+	return label == "Write-in..." || label == "Write-in…" || strings.HasPrefix(label, writeInOpen)
+}
+
 func isFreeText(p *pendingPrompt, i int) bool {
 	option := p.options[i]
-	if strings.HasPrefix(option.label, "Type something") {
+	if strings.HasPrefix(option.label, "Type something") || isWriteIn(option.label) {
 		return true
 	}
 	if p.submit == nil || option.checked == nil {
@@ -1040,11 +1051,13 @@ func promptContextOf(raw []string, q int) *promptContext {
 	return c
 }
 
-// answerStep is {keys} or {text}.
+// answerStep is {keys}, {text}, or {until}: words the screen must show
+// before the steps after it go.
 type answerStep struct {
 	keys   []string
 	text   string
 	isText bool
+	until  string
 }
 
 // answerSteps is the keys that answer a choice on screen; a non-empty
@@ -1082,6 +1095,17 @@ func answerSteps(p *pendingPrompt, option int, text *string, submit bool) ([]ans
 		}
 		if words == "" {
 			return nil, "option " + strconv.Itoa(n) + " takes your own words: pass --text"
+		}
+		if isWriteIn(opt.label) {
+			typed := []answerStep{{text: words, isText: true}, {keys: []string{"enter"}}}
+			if strings.HasPrefix(opt.label, writeInOpen) {
+				return typed, ""
+			}
+			open := answerStep{text: opt.number, isText: true}
+			if ok {
+				open = answerStep{keys: append(moveKeys(steps), "enter")}
+			}
+			return append([]answerStep{open, {until: writeInOpen}}, typed...), ""
 		}
 		if !ok {
 			return nil, blind
