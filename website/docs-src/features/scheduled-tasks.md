@@ -31,7 +31,7 @@ Alma sets up the task and tells you when it will run. There are three kinds of s
 
 ## Manage them
 
-**Settings › Scheduled Tasks** lists every task with its schedule, when it last ran and when it runs next. Open one to see its recent runs, jump to the conversation a run wrote, **Run now**, or delete it. Deleting a task keeps the conversations it already wrote.
+**Settings › Scheduled Tasks** lists every task with its schedule, when it last ran and when it runs next. **New task** adds one by hand. Under **Chat** you choose where it works: a new chat for each run, one chat for all its runs, or a chat you already have. In a chat it keeps, each run can read what the earlier ones wrote. Open one to see its recent runs, jump to the conversation a run wrote, **Run now**, or delete it. Deleting a task keeps the conversations it already wrote.
 
 You can also just ask: "pause the news digest", "move my reminder to 10am", "what's scheduled?"
 
