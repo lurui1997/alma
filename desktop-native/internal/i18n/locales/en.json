@@ -5320,7 +5320,12 @@
         "appliesToNextChat": "No chat here yet — what you set is applied automatically when your first message creates one.",
         "pendingGoal": "Goal pending: {{text}}",
         "pendingLoop": "Loop pending: {{text}}",
-        "pendingTitle": "Set, applies when the new chat is created: {{text}}"
+        "pendingTitle": "Set, applies when the new chat is created: {{text}}",
+        "untilPlaceholder": "npm test exits 0 and lint is clean",
+        "untilHint": "Checked after every turn by a separate model. Name evidence it can see in the conversation.",
+        "loopPlaceholder": "5m check whether the deploy finished",
+        "loopHint": "Lead with an interval — 5m, 2h, 1d. Stops after 7 days.",
+        "start": "Start"
     },
     "webPreview": {
         "noConsoleOutput": "No console output",

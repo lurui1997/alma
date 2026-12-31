@@ -5305,7 +5305,12 @@
         "appliesToNextChat": "這裡還沒有工作階段——設定的目標會在你發出第一則訊息、工作階段建立時自動生效。",
         "pendingGoal": "待生效目標：{{text}}",
         "pendingLoop": "待生效迴圈：{{text}}",
-        "pendingTitle": "已設定，將在新工作階段建立時生效：{{text}}"
+        "pendingTitle": "已設定，將在新工作階段建立時生效：{{text}}",
+        "untilPlaceholder": "npm test 以 0 結束，且 lint 乾淨",
+        "untilHint": "每輪結束後由單獨的模型檢查。請寫明它能在對話中看到的證據。",
+        "loopPlaceholder": "5m 檢查部署是否完成",
+        "loopHint": "以間隔開頭——5m、2h、1d。7 天後停止。",
+        "start": "開始"
     },
     "webPreview": {
         "noConsoleOutput": "無控制台輸出",

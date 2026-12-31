@@ -5311,7 +5311,12 @@
         "appliesToNextChat": "这里还没有会话——设定的目标会在你发出第一条消息、会话建立时自动生效。",
         "pendingGoal": "待生效目标：{{text}}",
         "pendingLoop": "待生效循环：{{text}}",
-        "pendingTitle": "已设定，将在新会话建立时生效：{{text}}"
+        "pendingTitle": "已设定，将在新会话建立时生效：{{text}}",
+        "untilPlaceholder": "npm test 以 0 退出，且 lint 干净",
+        "untilHint": "每轮结束后由单独的模型检查。请写明它能在对话中看到的证据。",
+        "loopPlaceholder": "5m 检查部署是否完成",
+        "loopHint": "以间隔开头——5m、2h、1d。7 天后停止。",
+        "start": "开始"
     },
     "webPreview": {
         "noConsoleOutput": "无控制台输出",
