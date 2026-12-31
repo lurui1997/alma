@@ -1195,6 +1195,11 @@ func extractTextParts(msg *jsonx.Object) string {
 		return ""
 	}
 	parts, _ := msg.Val("parts").([]any)
+	if msg.Val("role") != "user" {
+		if s := personal.FinalReplyText(parts); s != "" {
+			return s
+		}
+	}
 	var xs []string
 	for _, p := range parts {
 		po, _ := jsonx.AsObject(p)
