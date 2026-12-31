@@ -181,6 +181,7 @@ const (
 // sidebar closes, and carries a sky dot while chats are unread.
 func (a *App) sbChrome(c *ui.Context, p *theme.Palette) {
 	s := &a.sb
+	baseP := p
 	top := w3Num(chromeTop, 3.625)
 	if qq2006On() {
 		if a.sidebarShown {
@@ -230,7 +231,7 @@ func (a *App) sbChrome(c *ui.Context, p *theme.Palette) {
 		if search.Clicked() {
 			a.openPalette() // both sides' chats, the settings and the actions
 		}
-		a.sbNewButton(c, p)
+		a.sbNewButton(c, p, baseP)
 	})
 }
 
@@ -256,7 +257,7 @@ func (a *App) sbClusterSplit() float32 {
 // it starts a workspace there. Herdr's header had a pen of its own beside
 // this one, which made two "new" buttons a few pixels apart (Discord:
 // Alex).
-func (a *App) sbNewButton(c *ui.Context, p *theme.Palette) {
+func (a *App) sbNewButton(c *ui.Context, p, menuP *theme.Palette) {
 	r := a.rcRoot()
 	if r.hds.reg == nil || !r.hdsSidebarOn() {
 		pen := a.sbPenButton(c, p, "New Chat", false, true)
@@ -266,7 +267,7 @@ func (a *App) sbNewButton(c *ui.Context, p *theme.Palette) {
 		if pen.Clicked() {
 			a.newChat()
 		}
-		a.leadNewMenu(c, p, pen) // lead_ui.go: right click, New chat / New lead
+		a.leadNewMenu(c, menuP, pen) // lead_ui.go: right click, New chat / New lead
 		return
 	}
 	s := &r.hds
@@ -307,7 +308,7 @@ func (a *App) sbNewButton(c *ui.Context, p *theme.Palette) {
 		}
 	}
 	if !screen {
-		r.hdsNewTabMenu(c, p, b, sel, false)
+		r.hdsNewTabMenu(c, menuP, b, sel, false)
 	}
 }
 
